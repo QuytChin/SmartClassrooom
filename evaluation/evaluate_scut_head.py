@@ -23,19 +23,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", default="data/SCUT_HEAD_Part_A")
     parser.add_argument("--model", default="v8s-head.pt")
-    parser.add_argument("--confidence", type=float, default=0.25)
+    parser.add_argument("--confidence", type=float, default=0.10)
     parser.add_argument("--split", choices=("train", "val", "test"), default="test")
     parser.add_argument("--preprocess", choices=("original", "gaussian3", "gaussian5", "gamma", "clahe", "adaptive"), default="original")
     parser.add_argument("--limit", type=int, default=0, help="0 evaluates the entire official test split")
+    parser.add_argument("--no-roi-filter", action="store_true", help="Disable the post-detection ROI segmentation/morphology filter")
+    parser.add_argument("--no-tiling", action="store_true", help="Disable automatic overlapping crops for wide images")
     parser.add_argument("--output", default="outputs/scut_part_a_test.csv")
     args = parser.parse_args()
+
+    if not 0.01 <= args.confidence <= 0.99:
+        parser.error("--confidence phải nằm trong khoảng 0.01–0.99")
+    if args.limit < 0:
+        parser.error("--limit không được âm")
 
     root = Path(args.data)
     split = (root / f"ImageSets/Main/{args.split}.txt").read_text(encoding="utf-8").split()
     if args.limit:
         split = split[:args.limit]
+    if not split:
+        parser.error(f"Split {args.split!r} không có ảnh trong {root}")
     rows = []
-    with PersonDetector(args.model) as detector:
+    with PersonDetector(
+        args.model,
+        enable_roi_filter=not args.no_roi_filter,
+        enable_tiling=not args.no_tiling,
+    ) as detector:
         for idx, sample_id in enumerate(split, 1):
             image_path = root / "JPEGImages" / f"{sample_id}.jpg"
             xml_path = root / "Annotations" / f"{sample_id}.xml"
@@ -46,15 +59,18 @@ def main():
             started = time.perf_counter()
             detections = detector.process(rgb, args.confidence, args.preprocess)
             elapsed_ms = (time.perf_counter() - started) * 1000
+            count_gt = annotation_count(xml_path)
             rows.append({
                 "sample_id": sample_id,
-                "count_gt": annotation_count(xml_path),
+                "count_gt": count_gt,
                 "count_pred": len(detections),
-                "abs_error": abs(len(detections) - annotation_count(xml_path)),
+                "abs_error": abs(len(detections) - count_gt),
                 "inference_ms": round(elapsed_ms, 3),
                 "preprocess": args.preprocess,
                 "confidence": args.confidence,
                 "model": args.model,
+                "roi_filter": not args.no_roi_filter,
+                "tiling": "auto" if not args.no_tiling else "off",
             })
             if idx % 25 == 0 or idx == len(split):
                 print(f"Processed {idx}/{len(split)} {args.split} images", flush=True)
@@ -67,6 +83,8 @@ def main():
         "model": args.model,
         "confidence": args.confidence,
         "preprocess": args.preprocess,
+        "roi_filter": not args.no_roi_filter,
+        "tiling": "auto" if not args.no_tiling else "off",
         "mae": mean(errors),
         "exact_count_percent": 100 * sum(error == 0 for error in errors) / len(errors),
         "mean_inference_ms": mean(latency),

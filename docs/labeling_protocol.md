@@ -1,0 +1,43 @@
+# Quy tắc gán nhãn video lớp
+
+Tài liệu này mô tả cách tạo ground truth cho video mục tiêu nếu có người tham gia đồng ý. Chưa có video lớp phù hợp trong project; các quy tắc dưới đây không tạo ra số liệu cho tới khi thực sự thu và gán nhãn.
+
+## Thu thập và chọn frame
+
+- Dùng camera cố định và chỉ quay vùng cần cho bài toán. Thông báo mục đích, xin đồng thuận theo quy định môn/trường; tránh ghi âm và tránh lưu thông tin định danh.
+- Ghi phiên, thời gian, kích thước ảnh, hướng camera/bảng, điều kiện sáng (`sang`, `binh_thuong`, `toi`, `nguoc_sang`), che khuất (`it`, `vua`, `nhieu`) và khoảng cách quan sát tương đối (`gan`, `giua`, `xa`). Không ghi tên hay mã sinh viên.
+- Lấy frame theo lịch cố định 1 frame/giây. Giữ cả frame không có người để đo false positive. Tách train/validation/test theo toàn bộ phiên quay, không chia các frame lân cận của cùng phiên qua nhiều tập.
+- Nếu consent không bao phủ lưu video, không lưu clip; chỉ ghi nhãn frame đã duyệt và thống kê cần thiết. Không đẩy ảnh/video lên Git hoặc dịch vụ ngoài.
+
+## Đếm đầu
+
+Ground truth là số vùng đầu người nhìn thấy trong ROI của camera, vì model chính là head detector. Không dùng số ghế, số thân người hoặc detector dự đoán để tạo nhãn.
+
+1. Một đầu được tính khi có vùng đầu của người phân biệt được trong frame; đầu bị che một phần vẫn tính nếu người gán nhãn nhận ra một đầu riêng.
+2. Bỏ qua ảnh người trên màn hình/poster, hình phản chiếu và vật thể không phải người.
+3. Không đếm một đầu hai lần khi có vật che hoặc box chồng lấn. Đầu hoàn toàn ngoài ROI không tính.
+4. Nếu không thể quyết định có bao nhiêu đầu vì che khuất nặng hoặc chất lượng ảnh quá thấp, đánh dấu `ambiguous=true`, ghi khoảng `[min_count,max_count]` và loại frame khỏi metric chính cho tới khi người gán nhãn phân xử. Báo riêng số frame bị loại.
+5. Vì project do một người thực hiện, gán lại ngẫu nhiên ít nhất 20% frame sau tối thiểu 24 giờ, khi không xem nhãn cũ; báo exact agreement và MAE giữa hai lượt. Nếu có reviewer thứ hai được phép xem dữ liệu, dùng họ gán độc lập cùng tập con. Bất đồng được phân xử bằng cách xem lại frame/clip đã được phép; lưu count cuối và số frame bất đồng, không lưu liên kết cá nhân.
+
+Ví dụ schema frame-level:
+
+```csv
+session_id,timestamp_seconds,frame,count_gt,ambiguous,lighting,occlusion,distance
+S01,12.0,360,18,false,binh_thuong,it,giua
+```
+
+`session_id` chỉ nhận mã ngẫu nhiên cho phiên, không chứa tên/ID; file video gốc giữ ở vùng local có quyền truy cập hạn chế.
+
+## Hướng đầu/thân
+
+Gán hướng độc lập với count, không suy luận sự tập trung hoặc ý định:
+
+- `ve_bang`: hướng mặt/thân quan sát được phù hợp với hướng bảng đã xác định.
+- `huong_khac`: có bằng chứng hình học rõ ràng là đầu/thân quay khỏi hướng bảng.
+- `khong_xac_dinh`: thiếu mặt/keypoint, bị che, góc nghiêng khó phân biệt hoặc đầu và thân cho tín hiệu mâu thuẫn.
+
+Không dùng “không thấy mặt” làm bằng chứng cho `huong_khac`. Hướng mắt không nằm trong nhãn. Có thể gán nhãn per-frame, không giữ ID qua frame; báo accuracy/macro-F1 trên nhãn xác định và unknown rate riêng. Calibration camera/bảng và ngưỡng hướng phải chốt trên validation trước khi mở test.
+
+## Manifest tối thiểu
+
+Manifest chỉ lưu mã phiên, thời gian frame, nhãn tổng hợp và điều kiện. Không lưu tên, mã SV, face embedding, liên kết track qua phiên hoặc ảnh trong Git. Để so kết quả đếm, mọi model phải nhận đúng cùng frame và ROI; để so model hướng, các hàng `unknown` vẫn được báo riêng thay vì xóa khỏi thống kê.

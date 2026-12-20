@@ -8,9 +8,9 @@ Cập nhật: 2026-12-20. Nhánh: `smartclassroom-upgrade`.
 |---|---|---|
 | 1. Kiểm kê, baseline | Hoàn thành | Python 3.12.10, Windows 11, Intel UHD; baseline ban đầu dừng ở `ModuleNotFoundError: mediapipe`. Đã tạo `.venv` và cài dependencies. Đề cương có 3 bảng kết quả đều để trống. |
 | 2. Dữ liệu và nhãn | Benchmark công khai hoàn tất; dữ liệu mục tiêu còn thiếu | Đã tải cục bộ SCUT-HEAD Part A theo academic-only terms. Test 500 và val 400 dùng box head do bộ dữ liệu cung cấp. Chưa có video lớp do người dùng thu/consent; dữ liệu không được commit. |
-| 3. Detector và tiền xử lý | Benchmark offline hoàn tất | Đã đo v8s/11n và 6 nhánh tiền xử lý trên SCUT Part A test 500; aggregate ở `results/scut_head_part_a_test.json`. Đây là benchmark ảnh tĩnh. EfficientDet chưa xác minh. |
+| 3. Detector và tiền xử lý | Benchmark offline hoàn tất | Đã đo v8s/11n và 6 nhánh tiền xử lý trên SCUT Part A test 500; aggregate ở `results/scut_head_part_a_test.json`. Đã ablate ROI morphology/tiling trên validation (`results/roi_filter_tiling_ablation.md`). Đây là benchmark ảnh tĩnh. EfficientDet chưa xác minh. |
 | 4. Hướng đầu/thân | Chưa triển khai | Đã loại PnP/cảnh báo cá nhân không hiệu chuẩn khỏi demo. Hướng hiển thị “chưa hiệu chuẩn”; cần camera calibration và nhãn độc lập trước khi thêm lại. |
-| 5. Ứng dụng | Đang làm | Thêm CLI camera/video, headless video, chọn model/confidence, xuất session CSV và log count từng frame. Smoke test synthetic video 8 frame đã chạy hết; camera vật lý chưa smoke test. |
+| 5. Ứng dụng | Luồng đếm đã chạy; pose chưa có | CLI camera/video, headless video, chọn model/confidence/preprocessing, giới hạn frame, session CSV và frame log. GUI webcam đã chạy 16 frame rồi tự đóng; driver báo 1280×720, 30 FPS. Chi tiết smoke test và giới hạn ở `results/webcam_smoke.md`; đây không phải ground truth hay kết quả lớp học. |
 | 6. Đánh giá | Một phần | Có benchmark ảnh SCUT tĩnh với annotation có sẵn; chưa có mẫu video mục tiêu được gán nhãn thủ công, hướng/pose labels hoặc validation ở vị trí camera mục tiêu. |
 | 7. Báo cáo, slide, đóng gói | Chưa làm | Theo yêu cầu hiện tại, chỉ giữ kết quả/phân tích dạng Markdown để người dùng xem; chưa tạo hồ sơ nộp hoặc slide. |
 
@@ -28,6 +28,6 @@ Cập nhật: 2026-12-20. Nhánh: `smartclassroom-upgrade`.
 1. Phần cứng hiện báo Intel UHD, không thấy GPU CUDA; RAM trống thấp tại lúc kiểm kê. Cần đo lại khi chạy.
 2. Chưa có dữ liệu lớp học và đồng thuận; webcam laptop chỉ smoke test luồng vào, không chứng minh độ chính xác đếm lớp.
 3. Chưa xác minh yêu cầu nộp mới nhất trên UTEx vì chưa có phiên đăng nhập; tên thư mục nộp phải dùng thông tin thành viên trong đề cương, nhưng mã SV/tên đại diện cần xác nhận cho mẫu `[G số nhóm]_[Mã số SV]_[Họ tên không dấu]`.
-4. Chưa kiểm tra camera vật lý/UI và video lớp học; synthetic smoke chỉ chứng minh luồng decode/inference/log cơ bản.
+4. Đã kiểm tra camera vật lý/UI ở cảnh webcam cục bộ; chưa có video lớp học, nhãn thật hoặc đánh giá vị trí camera mục tiêu. Smoke test không dùng để đánh giá độ chính xác.
 5. Chưa có LICENSE dự án được xác nhận bởi chủ sở hữu; kiểm tra AGPL-3.0 của Ultralytics/head weights trước khi phát hành ngoài lớp học.
 6. SCUT-HEAD có annotation do tác giả bộ dữ liệu cung cấp; không đáp ứng yêu cầu ground truth video lớp do người dùng tự gán nhãn. Kết quả chỉ dùng so sánh offline.

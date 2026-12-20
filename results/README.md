@@ -1,6 +1,6 @@
 # SCUT-HEAD Part A results
 
-`scut_head_part_a_test.json` contains per-run summary metrics produced from 500 images in the archive's `test.txt` split. Its image pixels and per-image logs stay local under ignored `data/` and `outputs/` directories.
+`scut_head_part_a_test.json` contains per-run summary metrics produced from 500 images in the archive's `test.txt` split. Only runs with a recorded confidence threshold are included; earlier exploratory runs lacked that field and were left out. Image pixels and per-image logs stay local under ignored `data/` and `outputs/` directories.
 
 ## Model comparison at confidence 0.10
 
@@ -10,6 +10,8 @@
 | 11n-head.pt | 7.35 | 10.2 | 34.28 | 71.8 |
 
 Both runs use the same test split, input size, class mapping, preprocessing (`original`), confidence (0.10), NMS configuration, and CPU runtime. The confidence threshold came from the separate 400-image `val.txt` split using v8s. This is an equal-threshold model comparison, not independently tuned thresholds for each model.
+
+The recorded run configuration keeps the ROI segmentation/morphology filter on. Tiling is set to `auto`; none of the 500 test or 400 validation images reaches the 1,600-pixel width trigger, so these aggregate results do not exercise tiling.
 
 ## Preprocessing at v8s, confidence 0.10
 

@@ -22,21 +22,28 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
     truth = {int(row["frame"]): int(row["count_gt"]) for row in truth_rows}
     prediction_key = "smoothed_count" if use_smoothed else "detected_count"
     predictions = {int(row["frame"]): int(row[prediction_key]) for row in prediction_rows}
+    prediction_rows_by_frame = {int(row["frame"]): row for row in prediction_rows}
     frames = sorted(truth.keys() & predictions.keys())
     if not frames:
         raise ValueError("Không có frame trùng giữa nhãn và log dự đoán.")
     def summarize(selected_frames, selected_rows):
         errors = [abs(predictions[frame] - truth[frame]) for frame in selected_frames]
         latency = [float(row["inference_ms"]) for row in selected_rows if row.get("inference_ms")]
+        processing_fps = [
+            float(row["processing_fps"])
+            for row in selected_rows
+            if row.get("processing_fps") and float(row["processing_fps"]) > 0
+        ]
         return {
             "frames_evaluated": len(selected_frames),
             "mae": mean(errors) if errors else None,
             "exact_count_percent": 100 * sum(error == 0 for error in errors) / len(errors) if errors else None,
             "mean_inference_ms": mean(latency) if latency else None,
             "inference_fps": 1000 / mean(latency) if latency else None,
+            "mean_processing_fps": mean(processing_fps) if processing_fps else None,
         }
 
-    result = summarize(frames, prediction_rows)
+    result = summarize(frames, [prediction_rows_by_frame[frame] for frame in frames])
     result.update({
         "prediction_column": prediction_key,
         "unmatched_ground_truth_frames": len(truth.keys() - predictions.keys()),

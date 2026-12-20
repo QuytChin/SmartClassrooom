@@ -54,7 +54,14 @@ WINDOW_NAME = "Dem nguoi trong lop hoc"
 class PersonDetector:
     """Detect heads in overlapping crops to count students by head."""
 
-    def __init__(self, model_name="11n-head.pt"):
+    def __init__(
+        self,
+        model_name="11n-head.pt",
+        enable_roi_filter=True,
+        enable_tiling=True,
+    ):
+        self.enable_roi_filter = enable_roi_filter
+        self.enable_tiling = enable_tiling
         model_path = Path(__file__).resolve().parent / "models" / model_name
         model_path.parent.mkdir(parents=True, exist_ok=True)
         if not model_path.is_file():
@@ -141,7 +148,7 @@ class PersonDetector:
     def process(self, rgb_frame, confidence=HEAD_SCORE_THRESHOLD, preprocess="adaptive"):
         height, width = rgb_frame.shape[:2]
         crops = [(0, 0, width, height)]
-        if width >= TILED_DETECTION_MIN_WIDTH:
+        if self.enable_tiling and width >= TILED_DETECTION_MIN_WIDTH:
             tile_width = int(width * DETECTION_TILE_WIDTH_RATIO)
             tile_height = int(height * 0.75)
             crops.extend(
@@ -176,9 +183,9 @@ class PersonDetector:
                 if (
                     x2 > x1
                     and y2 > y1
-                    and self._validate_head_roi(
-                        rgb_frame,
-                        (x1, y1, x2, y2),
+                    and (
+                        not self.enable_roi_filter
+                        or self._validate_head_roi(rgb_frame, (x1, y1, x2, y2))
                     )
                 ):
                     detections.append(
@@ -684,6 +691,22 @@ def parse_args():
     parser.add_argument("--frame-log", default="outputs/frame_counts.csv")
     parser.add_argument("--no-mirror", action="store_true", help="Không lật ảnh webcam")
     parser.add_argument("--headless", action="store_true", help="Chạy video không mở cửa sổ, phù hợp benchmark")
+    parser.add_argument(
+        "--max-frames",
+        type=int,
+        default=0,
+        help="Tự dừng sau N frame nguồn; 0 là chạy đến khi nhấn Q",
+    )
+    parser.add_argument(
+        "--no-roi-filter",
+        action="store_true",
+        help="Không dùng segmentation/morphology để lọc ROI box sau YOLO",
+    )
+    parser.add_argument(
+        "--no-tiling",
+        action="store_true",
+        help="Tắt detection trên crop chồng lấp cho ảnh rộng",
+    )
     return parser.parse_args()
 
 
@@ -691,11 +714,22 @@ def main():
     args = parse_args()
     if not 0.01 <= args.confidence <= 0.99:
         raise SystemExit("--confidence cần nằm trong khoảng 0.01–0.99")
+    if args.max_frames < 0:
+        raise SystemExit("--max-frames không được âm")
     # Load the model before opening cameras so setup errors don't lock them.
-    person_detector = PersonDetector(args.model)
+    person_detector = PersonDetector(
+        args.model,
+        enable_roi_filter=not args.no_roi_filter,
+        enable_tiling=not args.no_tiling,
+    )
     is_camera = args.source == "camera" or args.source.isdigit()
-    camera_index = int(args.source) if args.source.isdigit() else None
-    camera = open_camera(camera_index) if camera_index is not None else (open_camera(0) if args.source == "camera" else None)
+    if args.source.isdigit():
+        camera_index = int(args.source)
+    elif args.source == "camera":
+        camera_index = 0
+    else:
+        camera_index = None
+    camera = open_camera(camera_index) if is_camera else None
     if not is_camera:
         camera = cv2.VideoCapture(args.source)
         if not camera.isOpened():
@@ -714,6 +748,9 @@ def main():
     head_detector_holder = {"value": None}
 
     stats = {"person_total": 0, "person_max": 0, "frame_count": 0}
+    blank_dark_frames = 0
+    camera_signal_warning = False
+    camera_properties_reported = False
     tracker = PersonTracker()
     count_filter = TemporalCountFilter()
     started_clock = time.monotonic()
@@ -744,12 +781,21 @@ def main():
     frame_log_path = Path(args.frame_log)
     frame_log_path.parent.mkdir(parents=True, exist_ok=True)
     frame_log = frame_log_path.open("w", newline="", encoding="utf-8")
-    frame_writer = csv.DictWriter(frame_log, fieldnames=["frame", "timestamp_seconds", "detected_count", "smoothed_count", "inference_ms", "preprocess"])
+    frame_writer = csv.DictWriter(
+        frame_log,
+        fieldnames=[
+            "frame", "timestamp_seconds", "detected_count", "smoothed_count",
+            "inference_ms", "processing_fps", "width", "height", "source",
+            "source_fps_reported", "model", "confidence", "preprocess",
+            "roi_filter", "tiling",
+        ],
+    )
     frame_writer.writeheader()
     source_frame_index = 0
-    source_fps = camera.get(cv2.CAP_PROP_FPS)
-    if source_fps <= 1:
-        source_fps = CAMERA_FPS
+    source_fps_reported = camera.get(cv2.CAP_PROP_FPS)
+    source_fps = source_fps_reported if source_fps_reported > 1 else CAMERA_FPS
+    source_label = f"camera:{camera_index}" if mode == "camera" else Path(args.source).name
+    previous_frame_started = None
     try:
         with person_detector as detector:
             if not args.headless:
@@ -768,7 +814,38 @@ def main():
                     if mode == "camera" and not args.no_mirror:
                         frame = cv2.flip(frame, 1)
                     height, width = frame.shape[:2]
+                    if mode == "camera":
+                        if not camera_properties_reported:
+                            reported_fps = camera.get(cv2.CAP_PROP_FPS)
+                            fps_text = (
+                                f"{reported_fps:.2f}"
+                                if reported_fps > 1
+                                else "không báo"
+                            )
+                            print(
+                                f"Camera {camera_index}: {width}x{height}; "
+                                f"FPS driver: {fps_text}"
+                            )
+                            camera_properties_reported = True
+                        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                        mean_luminance, deviation = cv2.meanStdDev(gray)
+                        if mean_luminance[0, 0] < 32 and deviation[0, 0] < 0.5:
+                            blank_dark_frames += 1
+                        else:
+                            blank_dark_frames = 0
+                        if blank_dark_frames >= 5 and not camera_signal_warning:
+                            print(
+                                "Cảnh báo: camera trả nhiều frame gần như "
+                                "đen/đồng màu; kiểm tra nắp che hoặc tín hiệu camera."
+                            )
+                            camera_signal_warning = True
                     now = time.monotonic()
+                    processing_fps = (
+                        1 / (now - previous_frame_started)
+                        if previous_frame_started is not None and now > previous_frame_started
+                        else 0.0
+                    )
+                    previous_frame_started = now
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     timestamp_ms = max(
                         previous_timestamp_ms + 1,
@@ -802,13 +879,33 @@ def main():
                     stats["person_max"] = max(stats["person_max"], person_count)
                     frame_writer.writerow({
                         "frame": source_frame_index,
-                        "timestamp_seconds": round(source_frame_index / source_fps, 3),
+                        "timestamp_seconds": round(
+                            now - started_clock
+                            if mode == "camera"
+                            else source_frame_index / source_fps,
+                            3,
+                        ),
                         "detected_count": len(person_detections),
                         "smoothed_count": person_count,
                         "inference_ms": round(inference_ms, 3),
+                        "processing_fps": round(processing_fps, 3),
+                        "width": width,
+                        "height": height,
+                        "source": source_label,
+                        "source_fps_reported": (
+                            round(source_fps_reported, 3)
+                            if source_fps_reported > 1
+                            else ""
+                        ),
+                        "model": args.model,
+                        "confidence": args.confidence,
                         "preprocess": args.preprocess,
+                        "roi_filter": not args.no_roi_filter,
+                        "tiling": "auto" if not args.no_tiling else "off",
                     })
                     if args.headless:
+                        if args.max_frames and source_frame_index >= args.max_frames:
+                            break
                         continue
 
                     for person in confirmed_people:
@@ -833,7 +930,7 @@ def main():
                     elapsed = now - started_clock
                     average_count = stats["person_total"] / stats["frame_count"]
                     overlay = frame.copy()
-                    cv2.rectangle(overlay, (12, 12), (490, 180), (20, 28, 40), -1)
+                    cv2.rectangle(overlay, (12, 12), (530, 230), (20, 28, 40), -1)
                     cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
                     draw_text(frame, "CLASSROOM | DEM DAU NGUOI", (24, 38), (90, 220, 255), 0.62, 2)
                     draw_text(frame, f"So dau nguoi: {person_count}", (24, 68), scale=0.7, thickness=2)
@@ -846,13 +943,31 @@ def main():
                         ),
                         (24, 121),
                     )
+                    fps_label = (
+                        f"FPS xu ly: {processing_fps:.1f}"
+                        if processing_fps
+                        else "FPS xu ly: ..."
+                    )
+                    draw_text(frame, fps_label, (24, 146))
                     draw_text(
                         frame,
                         f"Thoi gian: {int(elapsed // 60):02d}:{int(elapsed % 60):02d}",
-                        (24, 146),
+                        (24, 171),
                     )
-                    source_label = str(camera_index) if mode == "camera" else Path(args.source).name
-                    draw_text(frame, f"Nguon: {source_label}", (24, 171))
+                    draw_text(
+                        frame,
+                        f"Nguon: {source_label} | {width}x{height}",
+                        (24, 196),
+                    )
+                    if camera_signal_warning:
+                        draw_text(
+                            frame,
+                            "CAMERA KHONG CO TIN HIEU HINH ANH",
+                            (24, 221),
+                            (60, 90, 255),
+                            0.62,
+                            2,
+                        )
                     draw_text(
                         frame,
                         "F: toan man hinh | +/-: doi co | C: camera | Q/ESC: thoat",
@@ -994,6 +1109,8 @@ def main():
                         except ValueError as error:
                             print(error)
                 elif key in (ord("q"), 27):
+                    break
+                if args.max_frames and source_frame_index >= args.max_frames:
                     break
     finally:
         frame_log.close()
