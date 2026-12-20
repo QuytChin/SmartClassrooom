@@ -19,7 +19,13 @@ Với `--region`, lấy tâm hình chữ nhật bao phần đầu nhìn thấy �
 2. Bỏ qua ảnh người trên màn hình/poster, hình phản chiếu và vật thể không phải người.
 3. Không đếm một đầu hai lần khi có vật che hoặc box chồng lấn. Đầu hoàn toàn ngoài ROI không tính.
 4. Nếu không thể quyết định có bao nhiêu đầu vì che khuất nặng hoặc chất lượng ảnh quá thấp, đánh dấu `ambiguous=true`, ghi khoảng `[min_count,max_count]` và loại frame khỏi metric chính cho tới khi người gán nhãn phân xử. Báo riêng số frame bị loại.
-5. Vì project do một người thực hiện, gán lại ngẫu nhiên ít nhất 20% frame sau tối thiểu 24 giờ, khi không xem nhãn cũ; báo exact agreement và MAE giữa hai lượt. Nếu có reviewer thứ hai được phép xem dữ liệu, dùng họ gán độc lập cùng tập con. Bất đồng được phân xử bằng cách xem lại frame/clip đã được phép; lưu count cuối và số frame bất đồng, không lưu liên kết cá nhân.
+5. Vì project do một người thực hiện, chọn ngẫu nhiên ít nhất 20% frame sau tối thiểu 24 giờ, khi không xem nhãn cũ. So hai lượt bằng [compare_labels.py](../evaluation/compare_labels.py): báo exact agreement và MAE chỉ trên cặp count rõ, đồng thời báo riêng mức tương thích khoảng nhãn. Nếu có reviewer thứ hai được phép xem dữ liệu, dùng họ gán độc lập cùng tập con. Bất đồng được phân xử bằng cách xem lại frame/clip đã được phép; lưu count cuối và số frame bất đồng, không lưu liên kết cá nhân.
+
+Ví dụ so lượt gán lại. Thời điểm phải ghi ISO 8601 kèm timezone; frame của lượt hai phải là subset của lượt đầu và đạt ít nhất 20% số frame lượt đầu.
+
+```powershell
+python -m evaluation.compare_labels outputs/labels_first.csv outputs/labels_repeat.csv --first-time "2026-12-20T10:00:00+07:00" --second-time "2026-12-21T10:00:00+07:00" --markdown outputs/label_agreement.md
+```
 
 Ví dụ schema frame-level:
 

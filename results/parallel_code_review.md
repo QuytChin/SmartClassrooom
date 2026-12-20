@@ -29,4 +29,4 @@ Labeler ghi từng hàng ngay khi nhập. Esc giữ lại các hàng đã gán v
 
 ## Bằng chứng
 
-Suite gần nhất: `python -m unittest discover -v`, 15 test đạt. Test bao gồm ghép/loại frame, vùng ROI, frame mơ hồ, marker phiên complete/incomplete, độ lệch timestamp, smoothing và quy tắc hướng. Kết quả smoke test và giới hạn thực nghiệm vẫn phải được đọc riêng; test không xác nhận độ chính xác trong lớp.
+Suite gần nhất: `python -m unittest discover -v`, 17 test đạt. Test bao gồm ghép/loại frame, vùng ROI, frame mơ hồ, marker phiên complete/incomplete, đối chiếu hai lượt nhãn, ngưỡng 20%/24 giờ, độ lệch timestamp, smoothing và quy tắc hướng. Kết quả smoke test và giới hạn thực nghiệm vẫn phải được đọc riêng; test không xác nhận độ chính xác trong lớp.
