@@ -1028,7 +1028,7 @@ def main():
                         "confidence": args.confidence,
                         "imgsz": args.imgsz,
                         "preprocess": args.preprocess,
-                        "roi_filter": not args.no_roi_filter,
+                        "roi_filter": person_detector.enable_roi_filter,
                         "tiling": "auto" if not args.no_tiling else "off",
                     })
                     if args.headless:
