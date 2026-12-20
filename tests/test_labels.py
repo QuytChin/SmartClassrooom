@@ -1,9 +1,12 @@
 import tempfile
 import unittest
+import subprocess
+import sys
 from pathlib import Path
 
 from evaluation.evaluate_counts import evaluate, markdown
 from evaluation.compare_labels import compare, validate_reannotation
+from evaluation.sample_reannotation import sample_frames
 from evaluation.region import Region
 
 
@@ -117,3 +120,64 @@ class LabelTests(unittest.TestCase):
             validate_reannotation(10, 2, t1, t23)
         with self.assertRaises(ValueError):
             validate_reannotation(10, 2, "2026-12-20T10:00:00", t2)
+
+    def test_blind_reannotation_sample_contains_only_deterministic_frames(self):
+        import csv
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = Path(tmp) / "labels.csv"
+            manifest = Path(tmp) / "repeat_frames.csv"
+            with labels.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(["frame", "count_gt", "annotation_status"])
+                writer.writerows([[frame, 900 + frame, ""] for frame in range(1, 11)])
+                writer.writerow(["", "", "complete"])
+            selected = sample_frames(labels, .2, 41)
+            self.assertEqual(len(selected), 2)
+            self.assertEqual(selected, sample_frames(labels, .2, 41))
+            result = subprocess.run([
+                sys.executable, "-m", "evaluation.sample_reannotation", str(labels), str(manifest),
+                "--fraction", ".2", "--seed", "41",
+            ], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(manifest.read_text(encoding="utf-8").splitlines()[0], "frame")
+            self.assertNotIn("900", manifest.read_text(encoding="utf-8"))
+
+    def test_labeler_can_run_only_blind_manifest_frames(self):
+        import csv
+        from argparse import Namespace
+        from evaluation.label_video import label
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "sample.csv"
+            manifest.write_text("frame\n2\n", encoding="utf-8")
+            output = Path(tmp) / "repeat.csv"
+            args = Namespace(video="outputs/smoke.avi", output=output, session=1, split="test",
+                             lighting=None, distance=None, occlusion=None, posture=None,
+                             region=Region(), target="heads", frame_list=manifest)
+            self.assertEqual(label(args, lambda image, frame: [3]), 1)
+            with output.open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(rows[0]["frame"], "2")
+            self.assertEqual(rows[-1]["annotation_status"], "complete")
+
+    def test_reannotation_cli_writes_markdown(self):
+        import csv
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "first.csv", Path(tmp) / "second.csv"
+            output = Path(tmp) / "agreement.md"
+            fields = ["session_id", "split", "frame", "timestamp_seconds", "count_gt",
+                      "ambiguous", "min_count", "max_count", "region", "target"]
+            for path, rows in ((first, [["s1", "test", 1, 0, 2, "false", 2, 2,
+                                         "0.0,0.0,1.0,1.0", "heads"]]),
+                               (second, [["s1", "test", 1, 0, 3, "false", 3, 3,
+                                          "0.0,0.0,1.0,1.0", "heads"]])):
+                with path.open("w", newline="", encoding="utf-8") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(fields)
+                    writer.writerows(rows)
+            result = subprocess.run([
+                sys.executable, "-m", "evaluation.compare_labels", str(first), str(second),
+                "--first-time", "2026-12-20T10:00:00+07:00",
+                "--second-time", "2026-12-21T10:00:00+07:00", "--markdown", str(output),
+            ], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("exact agreement 0.00%", output.read_text(encoding="utf-8"))

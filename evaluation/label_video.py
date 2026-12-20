@@ -41,32 +41,59 @@ def annotate(image, frame):
                 return values
 
 
+def load_frame_list(path):
+    with Path(path).open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != ["frame"]:
+            raise ValueError("Danh sách mù phải chỉ có một cột: frame.")
+        frames = []
+        for row in reader:
+            frame = int(row["frame"])
+            if frame < 1 or frame in frames:
+                raise ValueError("Frame trong danh sách phải dương và duy nhất.")
+            frames.append(frame)
+    if not frames:
+        raise ValueError("Danh sách frame rỗng.")
+    return sorted(frames)
+
+
 def label(args, ask=annotate):
     cap = cv2.VideoCapture(str(args.video))
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
         if not cap.isOpened() or not math.isfinite(fps) or fps < 1:
             raise ValueError("Video phải đọc được và có FPS hợp lệ.")
+        selected_frames = load_frame_list(args.frame_list) if getattr(args, "frame_list", None) else None
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", newline="", encoding="utf-8") as stream:
             writer = csv.writer(stream)
             writer.writerow(["session_id", "split", "frame", "timestamp_seconds", "count_gt",
                              "ambiguous", "min_count", "max_count", "lighting", "distance",
                              "occlusion", "posture", "region", "target", "annotation_status"])
-            index = second = 0
-            complete = False
+            index = second = selected_index = 0
             while True:
                 ok, image = cap.read()
                 if not ok:
                     if index == 0:
                         raise ValueError("Video không có frame.")
+                    if selected_frames is not None and selected_index < len(selected_frames):
+                        writer.writerow([args.session,args.split,"","","","", "", "", args.lighting,
+                                         args.distance,args.occlusion,args.posture,str(args.region),
+                                         args.target,"incomplete"])
+                        stream.flush()
+                        raise ValueError(f"Video kết thúc trước frame được chọn {selected_frames[selected_index]}.")
                     writer.writerow([args.session,args.split,"","","","", "", "", args.lighting,
                                      args.distance,args.occlusion,args.posture,str(args.region),
                                      args.target,"complete"])
                     stream.flush()
                     return second
                 index += 1
-                if index != 1 + round(second * fps):
+                if selected_frames is None:
+                    if index != 1 + round(second * fps):
+                        continue
+                elif index != selected_frames[selected_index]:
+                    if index > selected_frames[selected_index]:
+                        raise ValueError("Frame list không tăng dần hoặc không khớp nguồn video.")
                     continue
                 args.region.draw(image)
                 values = ask(image, index)
@@ -89,6 +116,14 @@ def label(args, ask=annotate):
                                  args.occlusion, args.posture, str(args.region), args.target])
                 stream.flush()
                 second += 1
+                if selected_frames is not None:
+                    selected_index += 1
+                    if selected_index == len(selected_frames):
+                        writer.writerow([args.session,args.split,"","","","", "", "", args.lighting,
+                                         args.distance,args.occlusion,args.posture,str(args.region),
+                                         args.target,"complete"])
+                        stream.flush()
+                        return second
     finally:
         cap.release()
         cv2.destroyAllWindows()
@@ -109,6 +144,8 @@ def main():
     parser.add_argument("--posture", choices=["ngoi", "dung", "hon_hop"])
     add_region(parser)
     parser.add_argument("--target", choices=("heads", "visible_people"), default="heads")
+    parser.add_argument("--frame-list", type=Path,
+                        help="CSV blind sampling manifest with only a frame column")
     args = parser.parse_args()
     if args.distance is not None and (not math.isfinite(args.distance) or args.distance <= 0):
         parser.error("Khoảng cách phải dương.")

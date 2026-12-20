@@ -38,7 +38,15 @@ Mỗi clip có FPS cố định dùng một CSV mới. Gán nhãn trước khi x
 
 Báo cáo loại mẫu mơ hồ, tách nhóm điều kiện và dùng thứ tự log trên dòng lệnh để đánh số lượt. Chạy thêm với `--smoothed --markdown outputs/smoothed.md` để so số ước lượng. Giữ cùng clip, model và cấu hình khi so tiền xử lý. Các log cần cùng frame và timestamp. Dùng đúng một log original để có chênh lệch tổng. Kiểm tra tên clip trước khi chạy vì hai video có thể có cùng lịch frame.
 
-Để đo tính nhất quán của nhãn, gán lại ngẫu nhiên ít nhất 20% số frame sau tối thiểu 24 giờ, không xem nhãn cũ; sau đó chạy `python -m evaluation.compare_labels outputs/labels_first.csv outputs/labels_repeat.csv --first-time "2026-12-20T10:00:00+07:00" --second-time "2026-12-21T10:00:00+07:00" --markdown outputs/label_agreement.md`. Công cụ chỉ tính MAE/exact agreement trên cặp count rõ, và báo riêng các cặp có khoảng mơ hồ.
+Để đo tính nhất quán, lấy mẫu mù ít nhất 20% frame, gán lại sau tối thiểu 24 giờ mà không xem count cũ, rồi so hai lượt:
+
+```powershell
+python -m evaluation.sample_reannotation outputs/labels_first.csv outputs/repeat_frames.csv --fraction 0.20 --seed 2026
+python evaluation/label_video.py .\sample.mp4 outputs/labels_repeat.csv --session 1 --split test --frame-list outputs/repeat_frames.csv --target heads
+python -m evaluation.compare_labels outputs/labels_first.csv outputs/labels_repeat.csv --first-time "2026-12-20T10:00:00+07:00" --second-time "2026-12-21T10:00:00+07:00" --markdown outputs/label_agreement.md
+```
+
+Sampling manifest chỉ chứa frame ID, không chứa nhãn cũ. Công cụ báo MAE/exact agreement trên cặp count rõ và tách các khoảng mơ hồ.
 
 ## Vùng quan sát
 
