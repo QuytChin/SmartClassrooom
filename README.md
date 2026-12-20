@@ -33,9 +33,22 @@ python evaluation/evaluate_counts.py labels.csv outputs/original.csv outputs/cla
 
 Chấp nhận các biến thể tiền xử lý `original`, `gaussian3`, `gaussian5`, `gamma`, `clahe`, `adaptive`. Frame log có số đếm, thời gian inference, FPS vòng xử lý, kích thước frame, nguồn và cấu hình model. Evaluator nhận nhiều CSV để nhận ΔMAE/ΔFPS so với log `original`; chỉ ghép frame có nhãn tương ứng. `inference_fps` chỉ tính detector; `mean_processing_fps` là trung bình FPS vòng đọc/xử lý/hiển thị, gồm thêm thời gian I/O và UI.
 
+## Hướng đầu thử nghiệm
+
+Chạy trong môi trường riêng nếu cần MediaPipe. MediaPipe 1.5.0 kéo thêm opencv-contrib-python, còn Ultralytics dùng opencv-python. Môi trường thử nghiệm có cả hai bản 5.1.0.95. Hướng dẫn cài sạch ở trên áp dụng cho luồng đếm.
+
+```powershell
+python -m pip install -r requirements_pose.txt
+python demo_lop_hoc.py --source camera --pose --max-frames 90
+python orientation.py data/ve_bang.mp4 data/huong_khac.mp4 --output outputs/board.json
+python demo_lop_hoc.py --source data/test.mp4 --board-profile outputs/board.json --headless
+```
+
+Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một người đã đồng ý, chỉ có một hướng đã gán nhãn trong suốt clip. Dùng cùng camera cố định, vị trí quan sát, độ phân giải và chiều ảnh gốc với phiên đánh giá độc lập. App tự tắt lật webcam khi nạp cấu hình. Khi đổi góc đặt hoặc khu vực ngồi cần hiệu chuẩn lại vì cùng kích thước ảnh không đảm bảo cùng góc nhìn. Xem [cách đo và giới hạn](results/pose.md).
+
 ## Giới hạn hiện tại
 
-- Nhánh pose/hướng chưa tích hợp vào app; giao diện ghi “chưa hiệu chuẩn”.
+- Khi tắt nhánh hướng hoặc thiếu hiệu chuẩn, mọi đầu phát hiện đều thuộc nhóm chưa xác định.
 - Có benchmark trên SCUT-HEAD Part A test split 500 ảnh. Chưa có video lớp học của project để kiểm tra generalization ngoài bộ dữ liệu.
 - Bảng kết quả và ghi chú phân tích: [results/analysis.md](results/analysis.md); metrics máy đọc được: [results/scut_head_part_a_test.json](results/scut_head_part_a_test.json).
 - Ablation ROI segmentation/morphology và tiling trên validation: [results/roi_filter_tiling_ablation.md](results/roi_filter_tiling_ablation.md).

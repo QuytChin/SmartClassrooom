@@ -6,11 +6,11 @@ Cập nhật: 2026-12-20. Nhánh: `smartclassroom-upgrade`.
 
 | Phase | Trạng thái | Bằng chứng / việc còn lại |
 |---|---|---|
-| 1. Kiểm kê, baseline | Hoàn thành | Python 3.12.10, Windows 11, Intel UHD; baseline ban đầu dừng ở `ModuleNotFoundError: mediapipe`. Đã tạo `.venv` và cài dependencies. Đề cương có 3 bảng kết quả đều để trống. |
+| 1. Kiểm kê, baseline | Hoàn thành | Python 3.12.10, Windows 11, Intel UHD; baseline ban đầu dừng ở `ModuleNotFoundError: mediapipe`. Đã tạo `.venv` và cài dependencies. Đề cương có 2 bảng kết quả đều để trống. |
 | 2. Dữ liệu và nhãn | Benchmark công khai hoàn tất; dữ liệu mục tiêu còn thiếu | Đã tải cục bộ SCUT-HEAD Part A theo academic-only terms. Test 500 và val 400 dùng box head do bộ dữ liệu cung cấp. Chưa có video lớp do người dùng thu/consent; dữ liệu không được commit. |
 | 3. Detector và tiền xử lý | Benchmark offline hoàn tất | Đã đo v8s/11n và 6 nhánh tiền xử lý trên SCUT Part A test 500; aggregate ở `results/scut_head_part_a_test.json`. Đã ablate ROI morphology/tiling và `imgsz` 640/960/1280 trên validation (`results/roi_filter_tiling_ablation.md`, `results/input_size_validation.md`). Trong phép đo input size, 640 vừa nhanh hơn vừa có MAE thấp hơn. Đây là benchmark ảnh tĩnh. EfficientDet chưa xác minh. |
-| 4. Hướng đầu/thân | API/model kiểm tra được; phân loại chưa triển khai | `face_landmarker.task` đã xác thực bằng SHA-256 với bundle Apache-2.0; tạo được FaceLandmarker VIDEO/CPU, tối đa 8 mặt, pose matrix bật, blendshape tắt. Chưa chạy trên camera lớp và chưa có calibration/nhãn; hướng tiếp tục hiển thị “chưa hiệu chuẩn”. |
-| 5. Ứng dụng | Luồng đếm đã chạy; pose chưa có | CLI camera/video, headless video, chọn model/confidence/preprocessing/`imgsz`, giới hạn frame, session CSV và frame log. GUI webcam đã chạy 16 frame rồi tự đóng; driver báo 1280×720, 30 FPS. Chi tiết smoke test và giới hạn ở `results/webcam_smoke.md`; đây không phải ground truth hay kết quả lớp học. |
+| 4. Hướng đầu | Đã tích hợp thử nghiệm | Có hiệu chuẩn hai clip, ghép mặt với đầu và thống kê ba nhóm. Chưa có clip hiệu chuẩn hoặc nhãn hướng thật. [Đo độ phủ](../results/pose.md). |
+| 5. Ứng dụng | Luồng đếm đã chạy; pose tùy chọn | CLI camera/video, headless video, chọn model/confidence/preprocessing/`imgsz`, giới hạn frame, session CSV và frame log. GUI webcam đã chạy 16 frame rồi tự đóng; driver báo 1280×720, 30 FPS. Chi tiết smoke test và giới hạn ở `results/webcam_smoke.md`; đây không phải ground truth hay kết quả lớp học. |
 | 6. Đánh giá | Một phần | Có benchmark ảnh SCUT tĩnh với annotation có sẵn; chưa có mẫu video mục tiêu được gán nhãn thủ công, hướng/pose labels hoặc validation ở vị trí camera mục tiêu. |
 | 7. Báo cáo, slide, đóng gói | Chưa làm | Theo yêu cầu hiện tại, chỉ giữ kết quả/phân tích dạng Markdown để người dùng xem; chưa tạo hồ sơ nộp hoặc slide. |
 

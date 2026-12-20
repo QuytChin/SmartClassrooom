@@ -12,6 +12,8 @@ hiệu chuẩn nên được trình bày là chưa xác định.
 """
 
 import argparse
+from contextlib import nullcontext
+import orientation
 import csv
 import math
 import os
@@ -719,11 +721,21 @@ def parse_args():
         action="store_true",
         help="Tắt detection trên crop chồng lấp cho ảnh rộng",
     )
+    parser.add_argument("--pose", action="store_true", help="Kiểm tra mặt rõ bằng MediaPipe")
+    parser.add_argument("--board-profile", help="JSON hiệu chuẩn từ orientation.py, tự bật --pose")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
+    profile = None
+    if args.board_profile:
+        try:
+            profile = orientation.load_profile(args.board_profile)
+        except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+            raise SystemExit(f"Lỗi hiệu chuẩn: {exc}") from None
+        args.pose = True
+        args.no_mirror = True
     if not 0.01 <= args.confidence <= 0.99:
         raise SystemExit("--confidence cần nằm trong khoảng 0.01–0.99")
     if args.max_frames < 0:
@@ -756,6 +768,8 @@ def main():
             raise SystemExit(f"Không mở được video: {args.source}")
     mode = "camera" if is_camera else "video"
     if is_camera and camera is None:
+        if profile:
+            raise SystemExit("Không mở được camera đã hiệu chuẩn.")
         camera, camera_index = find_next_camera(-1)
     if camera is None:
         raise SystemExit("Không tìm thấy camera. Thử --source 0 hoặc mở video bằng --source <đường_dẫn>.")
@@ -772,7 +786,6 @@ def main():
     count_filter = TemporalCountFilter()
     started_clock = time.monotonic()
     started_at = datetime.now()
-    previous_timestamp_ms = 0
     fullscreen = True
     preview_scale = 1.0
 
@@ -805,6 +818,8 @@ def main():
             "inference_ms", "processing_fps", "width", "height", "source",
             "source_fps_reported", "model", "confidence", "imgsz", "preprocess",
             "roi_filter", "tiling",
+            "board_count", "other_count", "unknown_count", "unknown_rate",
+            "pose_status", "pose_ms", "usable_faces", "matched_faces",
         ],
     )
     frame_writer.writeheader()
@@ -814,7 +829,8 @@ def main():
     source_label = f"camera:{camera_index}" if mode == "camera" else "video"
     previous_frame_started = None
     try:
-        with person_detector as detector:
+        pose_context = orientation.landmarker() if args.pose else nullcontext()
+        with person_detector as detector, pose_context as detect_faces:
             if not args.headless:
                 cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
                 cv2.setWindowProperty(
@@ -865,11 +881,6 @@ def main():
                     )
                     previous_frame_started = now
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    timestamp_ms = max(
-                        previous_timestamp_ms + 1,
-                        int((now - started_clock) * 1000),
-                    )
-                    previous_timestamp_ms = timestamp_ms
                     inference_started = time.perf_counter()
                     person_detections = detector.process(
                         rgb,
@@ -878,6 +889,17 @@ def main():
                         imgsz=args.imgsz,
                     )
                     inference_ms = (time.perf_counter() - inference_started) * 1000
+                    pose_start = time.perf_counter()
+                    faces = detect_faces(rgb) if detect_faces else []
+                    active_profile = profile
+                    pose_status = "off" if not detect_faces else "uncalibrated"
+                    if profile:
+                        pose_status = "calibrated"
+                        if profile["size"] != [width, height]:
+                            active_profile = None
+                            pose_status = "size_mismatch"
+                    groups = orientation.summarize(person_detections, faces, active_profile)
+                    pose_ms = (time.perf_counter() - pose_start) * 1000
                     source_frame_index += 1
                     tracked_people = tracker.update(person_detections, now)
                     visible_people = [
@@ -899,6 +921,10 @@ def main():
                     stats["person_total"] += person_count
                     stats["person_max"] = max(stats["person_max"], person_count)
                     frame_writer.writerow({
+                        **groups,
+                        "pose_status": pose_status,
+                        "pose_ms": round(pose_ms, 3) if detect_faces else "",
+                        "usable_faces": len(faces) if detect_faces else "",
                         "frame": source_frame_index,
                         "timestamp_seconds": round(
                             now - started_clock
@@ -930,6 +956,9 @@ def main():
                             break
                         continue
 
+                    for face_box, _ in faces:
+                        left, top, right, bottom = map(int, face_box)
+                        cv2.rectangle(frame, (left, top), (right, bottom), (255, 190, 60), 1)
                     for person in confirmed_people:
                         x1, y1, x2, y2 = (int(value) for value in person["box"])
                         color = (
@@ -952,7 +981,7 @@ def main():
                     elapsed = now - started_clock
                     average_count = stats["person_total"] / stats["frame_count"]
                     overlay = frame.copy()
-                    cv2.rectangle(overlay, (12, 12), (530, 230), (20, 28, 40), -1)
+                    cv2.rectangle(overlay, (12, 12), (530, 255), (20, 28, 40), -1)
                     cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
                     draw_text(frame, "CLASSROOM | DEM DAU NGUOI", (24, 38), (90, 220, 255), 0.62, 2)
                     draw_text(frame, f"So dau nguoi: {person_count}", (24, 68), scale=0.7, thickness=2)
@@ -961,7 +990,7 @@ def main():
                         frame,
                         (
                             f"Phat hien truc tiep: {len(visible_people)} | "
-                            "Huong: chua hieu chuan"
+                            f"Huong: {pose_status}"
                         ),
                         (24, 121),
                     )
@@ -970,6 +999,8 @@ def main():
                         if processing_fps
                         else "FPS xu ly: ..."
                     )
+                    draw_text(frame, f"Ve bang: {groups['board_count']} | Khac: {groups['other_count']} | "
+                              f"Chua ro: {groups['unknown_count']}", (24, 221))
                     draw_text(frame, fps_label, (24, 146))
                     draw_text(
                         frame,
@@ -985,7 +1016,7 @@ def main():
                         draw_text(
                             frame,
                             "CAMERA KHONG CO TIN HIEU HINH ANH",
-                            (24, 221),
+                            (24, 246),
                             (60, 90, 255),
                             0.62,
                             2,
@@ -1135,6 +1166,8 @@ def main():
                 elif key in (ord("q"), 27):
                     break
                 if mode == "camera" and (action == "camera" or key in (ord("c"), ord("C"))):
+                    if source_label != f"camera:{camera_index}":
+                        profile = None
                     is_camera = True
                     source_label = f"camera:{camera_index}"
                     source_fps_reported = camera.get(cv2.CAP_PROP_FPS)

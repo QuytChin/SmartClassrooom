@@ -14,4 +14,4 @@ Không thêm weights mới hoặc dùng làm đối chứng nếu chưa ghi đư
 
 Model card không nêu rõ tập dữ liệu huấn luyện. Vì vậy chưa thể loại trừ trùng lặp với SCUT-HEAD và benchmark trên SCUT có nguy cơ lạc quan.
 
-Google [Face Landmarker Python documentation](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker?tab=Python) describes 478 3D face landmarks and optional 4×4 facial transformation matrices. Tạo `FaceLandmarker` ở VIDEO mode trên CPU với `num_faces=8`, transformation matrix bật và blendshape tắt đã thành công; bước này chỉ xác minh API/model bundle, chưa đo inference trên video. Chưa có camera/bảng calibration hay nhãn hướng nên code không dùng task và UI tiếp tục trả trạng thái “chưa hiệu chuẩn”.
+Google [Face Landmarker Python documentation](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker?tab=Python) describes 478 3D face landmarks and optional 4×4 facial transformation matrices. Ứng dụng dùng chế độ IMAGE độc lập từng frame, tối đa 8 mặt. Đã chạy trên video tổng hợp và ảnh validation. Xem [kết quả](../results/pose.md).
