@@ -3,3 +3,7 @@ __pycache__/
 *.py[cod]
 outputs/*
 !outputs/.gitkeep
+data/*
+!data/README.md
+.codex-build/
+reports/rendered/

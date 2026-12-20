@@ -27,7 +27,7 @@ import numpy as np
 from ultralytics import YOLO
 
 
-HEAD_SCORE_THRESHOLD = 0.45
+HEAD_SCORE_THRESHOLD = 0.10
 HEAD_IMAGE_SCORE_THRESHOLD = 0.15
 HEAD_CLASS_ID = 0
 BODY_SCORE_THRESHOLD = 0.20
@@ -54,18 +54,18 @@ WINDOW_NAME = "Dem nguoi trong lop hoc"
 class PersonDetector:
     """Detect heads in overlapping crops to count students by head."""
 
-    def __init__(self, model_name="v8s-head.pt"):
+    def __init__(self, model_name="11n-head.pt"):
         model_path = Path(__file__).resolve().parent / "models" / model_name
         model_path.parent.mkdir(parents=True, exist_ok=True)
         if not model_path.is_file():
-            if model_name != "v8s-head.pt":
-                raise FileNotFoundError(f"Không tìm thấy mô hình đầu: {model_path}")
-            print("Dang tai mo hinh nhan dien dau (chi can tai mot lan)...")
+            if Path(model_name).name != model_name or not model_name.endswith(".pt"):
+                raise ValueError("--model chỉ nhận tên file .pt trong thư mục models/")
+            print(f"Dang tai weights {model_name} tu Hugging Face...")
             from huggingface_hub import hf_hub_download
 
             hf_hub_download(
                 "wesjos/YOLO-head-detection",
-                "v8s-head.pt",
+                model_name,
                 local_dir=str(model_path.parent),
             )
         self.detector = YOLO(str(model_path))
@@ -81,19 +81,25 @@ class PersonDetector:
         pass
 
     @staticmethod
-    def _enhance_tile(tile):
+    def _enhance_tile(tile, method="adaptive"):
+        if method == "original":
+            return tile
+        if method == "gaussian3":
+            return cv2.GaussianBlur(tile, (3, 3), 0)
+        if method == "gaussian5":
+            return cv2.GaussianBlur(tile, (5, 5), 0)
         lab = cv2.cvtColor(tile, cv2.COLOR_RGB2LAB)
         lightness, a_channel, b_channel = cv2.split(lab)
         mean_luminance, contrast = cv2.meanStdDev(lightness)
 
-        if mean_luminance[0, 0] < LOW_LIGHT_LUMINANCE_THRESHOLD:
+        if method == "gamma" or (method == "adaptive" and mean_luminance[0, 0] < LOW_LIGHT_LUMINANCE_THRESHOLD):
             gamma = 0.85
             lookup = np.array(
                 [((value / 255.0) ** gamma) * 255 for value in range(256)],
                 dtype=np.uint8,
             )
             lightness = cv2.LUT(lightness, lookup)
-        if contrast[0, 0] < LOW_CONTRAST_STDDEV_THRESHOLD:
+        if method == "clahe" or (method == "adaptive" and contrast[0, 0] < LOW_CONTRAST_STDDEV_THRESHOLD):
             lightness = cv2.createCLAHE(
                 clipLimit=1.5,
                 tileGridSize=(8, 8),
@@ -132,7 +138,7 @@ class PersonDetector:
         area_ratio = largest_area / max(roi.shape[0] * roi.shape[1], 1)
         return HEAD_COMPONENT_MIN_RATIO <= area_ratio <= HEAD_COMPONENT_MAX_RATIO
 
-    def process(self, rgb_frame, confidence=HEAD_SCORE_THRESHOLD):
+    def process(self, rgb_frame, confidence=HEAD_SCORE_THRESHOLD, preprocess="adaptive"):
         height, width = rgb_frame.shape[:2]
         crops = [(0, 0, width, height)]
         if width >= TILED_DETECTION_MIN_WIDTH:
@@ -149,7 +155,7 @@ class PersonDetector:
         detections = []
         for tile_index, (tile_start, top, right, bottom) in enumerate(crops):
             tile = rgb_frame[top:bottom, tile_start:right].copy()
-            tile = self._enhance_tile(tile)
+            tile = self._enhance_tile(tile, preprocess)
             result = self.detector.predict(
                 cv2.cvtColor(tile, cv2.COLOR_RGB2BGR),
                 imgsz=640,
@@ -671,8 +677,9 @@ def save_session(stats, started_at, duration_seconds, output_path=None):
 def parse_args():
     parser = argparse.ArgumentParser(description="Đếm vùng đầu trong webcam hoặc video cục bộ.")
     parser.add_argument("--source", default="camera", help="camera, chỉ số camera, hoặc đường dẫn video")
-    parser.add_argument("--model", default="v8s-head.pt", help="Tên file weights trong models/")
+    parser.add_argument("--model", default="11n-head.pt", help="Tên file weights trong models/")
     parser.add_argument("--confidence", type=float, default=HEAD_SCORE_THRESHOLD)
+    parser.add_argument("--preprocess", choices=("original", "gaussian3", "gaussian5", "gamma", "clahe", "adaptive"), default="original")
     parser.add_argument("--output", default="outputs/classroom_count_stats.csv")
     parser.add_argument("--frame-log", default="outputs/frame_counts.csv")
     parser.add_argument("--no-mirror", action="store_true", help="Không lật ảnh webcam")
@@ -737,7 +744,7 @@ def main():
     frame_log_path = Path(args.frame_log)
     frame_log_path.parent.mkdir(parents=True, exist_ok=True)
     frame_log = frame_log_path.open("w", newline="", encoding="utf-8")
-    frame_writer = csv.DictWriter(frame_log, fieldnames=["frame", "timestamp_seconds", "detected_count", "smoothed_count", "inference_ms"])
+    frame_writer = csv.DictWriter(frame_log, fieldnames=["frame", "timestamp_seconds", "detected_count", "smoothed_count", "inference_ms", "preprocess"])
     frame_writer.writeheader()
     source_frame_index = 0
     source_fps = camera.get(cv2.CAP_PROP_FPS)
@@ -769,7 +776,9 @@ def main():
                     )
                     previous_timestamp_ms = timestamp_ms
                     inference_started = time.perf_counter()
-                    person_detections = detector.process(rgb, confidence=args.confidence)
+                    person_detections = detector.process(
+                        rgb, confidence=args.confidence, preprocess=args.preprocess
+                    )
                     inference_ms = (time.perf_counter() - inference_started) * 1000
                     source_frame_index += 1
                     tracked_people = tracker.update(person_detections, now)
@@ -797,6 +806,7 @@ def main():
                         "detected_count": len(person_detections),
                         "smoothed_count": person_count,
                         "inference_ms": round(inference_ms, 3),
+                        "preprocess": args.preprocess,
                     })
                     if args.headless:
                         continue
