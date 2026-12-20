@@ -55,11 +55,11 @@ WINDOW_NAME = "Dem nguoi trong lop hoc"
 
 
 class PersonDetector:
-    """Detect heads in overlapping crops to count students by head."""
+    """Detect heads or COCO people according to the loaded checkpoint."""
 
     def __init__(
         self,
-        model_name="11n-head.pt",
+        model_name="yolo26s.pt",
         enable_roi_filter=True,
         enable_tiling=True,
     ):
@@ -87,10 +87,23 @@ class PersonDetector:
                 local_dir=str(model_path.parent),
             )
         self.detector = YOLO(str(model_path))
-        if len(self.detector.names) != 1:
-            raise ValueError(
-                f"Mô hình đầu phải có đúng một lớp, nhận được: {self.detector.names}"
-            )
+        names = self.detector.names
+        if len(names) == 1:
+            self.class_id = next(iter(names))
+            self.target_kind = "head"
+        else:
+            person_classes = [
+                class_id for class_id, name in names.items()
+                if str(name).strip().lower() == "person"
+            ]
+            if len(person_classes) != 1:
+                raise ValueError(
+                    f"Weights cần là detector một lớp head hoặc có đúng một lớp person: {names}"
+                )
+            self.class_id = person_classes[0]
+            self.target_kind = "person"
+            # The morphology filter was designed for head crops, not full-body boxes.
+            self.enable_roi_filter = False
 
     def __enter__(self):
         return self
@@ -183,7 +196,7 @@ class PersonDetector:
             result = self.detector.predict(
                 cv2.cvtColor(tile, cv2.COLOR_RGB2BGR),
                 imgsz=imgsz,
-                classes=[HEAD_CLASS_ID],
+                classes=[self.class_id],
                 conf=confidence,
                 iou=0.5,
                 max_det=300,
@@ -709,7 +722,9 @@ def save_session(stats, started_at, duration_seconds, output_path=None):
 def parse_args():
     parser = argparse.ArgumentParser(description="Đếm vùng đầu trong webcam hoặc video cục bộ.")
     parser.add_argument("--source", default="camera", help="camera, chỉ số camera, hoặc đường dẫn video")
-    parser.add_argument("--model", default="11n-head.pt", help="Tên file weights trong models/")
+    local_finetuned = Path(".codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt")
+    default_model = str(local_finetuned) if local_finetuned.is_file() else "yolo26s.pt"
+    parser.add_argument("--model", default=default_model, help="Head checkpoint hoặc YOLO person checkpoint")
     parser.add_argument("--confidence", type=float, default=HEAD_SCORE_THRESHOLD)
     parser.add_argument(
         "--imgsz",
@@ -776,6 +791,10 @@ def main():
         )
     except (ValueError, OSError, RuntimeError, EOFError) as error:
         raise SystemExit(f"Không tải được model {args.model}: {error}") from None
+    if person_detector.target_kind == "person" and args.pose:
+        raise SystemExit(
+            "--pose cần head detector; model COCO person chỉ dùng preview đếm người."
+        )
     is_camera = args.source == "camera" or args.source.isdigit()
     if args.source.isdigit():
         camera_index = int(args.source)
@@ -1045,8 +1064,9 @@ def main():
                     overlay = frame.copy()
                     cv2.rectangle(overlay, (12, 12), (530, 255), (20, 28, 40), -1)
                     cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
-                    draw_text(frame, "CLASSROOM | DEM DAU NGUOI", (24, 38), (90, 220, 255), 0.62, 2)
-                    draw_text(frame, f"So dau nguoi: {person_count}", (24, 68), scale=0.7, thickness=2)
+                    noun = "nguoi COCO" if person_detector.target_kind == "person" else "dau nguoi"
+                    draw_text(frame, f"CLASSROOM | DEM {noun.upper()}", (24, 38), (90, 220, 255), 0.62, 2)
+                    draw_text(frame, f"So {noun}: {person_count}", (24, 68), scale=0.7, thickness=2)
                     draw_text(frame, f"So trung binh: {average_count:.1f} | Cao nhat: {stats['person_max']}", (24, 96))
                     draw_text(
                         frame,

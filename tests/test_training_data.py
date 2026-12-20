@@ -114,6 +114,17 @@ class DetectorCheckpointPathTests(unittest.TestCase):
             yolo.assert_called_once_with(str(checkpoint.resolve()))
             self.assertIs(detector.detector, yolo.return_value)
 
+    def test_detector_accepts_yolo_coco_person_class_for_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "yolo26s.pt"
+            checkpoint.write_bytes(b"test checkpoint placeholder")
+            with patch("demo_lop_hoc.YOLO") as yolo:
+                yolo.return_value.names = {0: "person", 1: "bicycle"}
+                detector = PersonDetector(str(checkpoint))
+            self.assertEqual(detector.target_kind, "person")
+            self.assertEqual(detector.class_id, 0)
+            self.assertFalse(detector.enable_roi_filter)
+
 
 if __name__ == "__main__":
     unittest.main()

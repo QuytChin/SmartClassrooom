@@ -6,8 +6,7 @@ Demo cục bộ để đếm vùng đầu trong luồng webcam/video bằng YOLO
 
 - Windows 11, Python 3.12 (môi trường hiện tại).
 - Cài dependency trong môi trường ảo: `python -m venv .venv`, sau đó kích hoạt môi trường và chạy `python -m pip install -r requirements_demo.txt`.
-- Script mặc định dùng `models/11n-head.pt`; nếu weights bị thiếu, script tải từ Hugging Face `wesjos/YOLO-head-detection`. Kiểm tra license và điều khoản weights trước khi phân phối.
-- `models/yolo26s.pt` là weights COCO-pretrained chính thức, class 0 là person nên chưa dùng làm detector đầu. Đang chuẩn bị fine-tune/đối chứng YOLO26s trên cùng split head với 11n; chưa đổi detector mặc định cho đến khi benchmark chứng minh tốt hơn. Nguồn và SHA-256 ở [docs/model_sources.md](docs/model_sources.md).
+- CLI ưu tiên checkpoint YOLO26s head đã fine-tune tại `.codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt` sau khi có file. Trước lúc đó, mặc định dùng `models/yolo26s.pt` để preview lớp person của COCO; đây là đếm người toàn thân, chưa phải đếm đầu. Nguồn và SHA-256 ở [docs/model_sources.md](docs/model_sources.md).
 
 ## Chạy
 
@@ -22,7 +21,7 @@ python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess original --
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess clahe --frame-log outputs/clahe.csv
 ```
 
-Lệnh train head detector có thể đổi initial weights bằng `--model` và dataset bằng `--data`. Ví dụ cho candidate YOLO26s sau khi dữ liệu gộp đã chuẩn bị:
+Lệnh train head detector có thể đổi initial weights bằng `--model` và dataset bằng `--data`. Fine-tune YOLO26s trên bộ dữ liệu gộp đang chạy trên CPU:
 
 ```powershell
 python training/prepare_scut_head_combined.py --openimages .codex-build/openimages_head_v1 --ucolaeo .codex-build/ucolaeo_head_v2 --ucolaeo-frame-stride 5 --output .codex-build/scut_head_combined_v4
