@@ -22,7 +22,7 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
     for rows in (truth_rows, prediction_rows):
         if len({int(row["frame"]) for row in rows}) != len(rows):
             raise ValueError("Frame trùng trong cùng một file.")
-        for key in ("session_id", "split", "source", "preprocess", "region"):
+        for key in ("session_id", "split", "source", "preprocess", "region", "target"):
             if len({r.get(key) for r in rows}) > 1:
                 raise ValueError(f"Không trộn nhiều {key} trong cùng một file.")
     labels = {}
@@ -41,6 +41,8 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
     if not frames:
         raise ValueError("Không có frame trùng giữa nhãn và log dự đoán.")
     for i in frames:
+        if labels[i].get("target", "heads") != prediction_rows_by_frame[i].get("target", "heads"):
+            raise ValueError("Khác đối tượng đếm giữa nhãn và dự đoán.")
         full = "0.0,0.0,1.0,1.0"
         if labels[i].get("region", full) != prediction_rows_by_frame[i].get("region", full):
             raise ValueError(f"Vùng đếm của nhãn và dự đoán khác nhau ở frame {i}.")
@@ -75,6 +77,7 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
         for name, ids in groups.items():
             result["conditions"][f"{key}={name}"] = summarize(ids, [prediction_rows_by_frame[i] for i in ids])
     result.update({
+        "target": labels[frames[0]].get("target", "heads"),
         "region": labels[frames[0]].get("region", full),
         "excluded_ambiguous": len(truth_rows) - len(truth),
         "prediction_column": prediction_key,
@@ -86,13 +89,15 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
 
 
 def markdown(runs):
-    lines = ["# Đánh giá số đầu theo video", "",
-             "MAE tính bằng đầu/frame. FPS chỉ tính detector trên frame có nhãn rõ.", "",
+    unit = "người" if next(iter(runs.values()))["target"] == "visible_people" else "đầu"
+    lines = [f"# Đánh giá số {unit} theo video", "",
+             f"MAE tính bằng {unit}/frame. FPS chỉ tính detector trên frame có nhãn rõ.", "",
              "| Lượt | Nhóm | Frame | MAE | Đúng (%) | FPS | ΔMAE | ΔFPS |",
              "|---|---|---:|---:|---:|---:|---:|---:|"]
     for index, run in enumerate(runs.values(), 1):
         for group, metrics in [("Tất cả", run), *run["conditions"].items()]:
-            cells = [f"{index}. {run['preprocess']}", group, str(metrics["frames_evaluated"])]
+            label = run.get("display_name", run["preprocess"])
+            cells = [f"{index}. {label}", group, str(metrics["frames_evaluated"])]
             for key in ("mae", "exact_count_percent", "inference_fps",
                         "delta_mae_vs_original", "delta_fps_vs_original"):
                 cells.append("—" if metrics.get(key) is None else f"{metrics[key]:.3f}")

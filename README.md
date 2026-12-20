@@ -68,7 +68,7 @@ Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một ngườ
 - Ablation kích thước inference YOLO trên validation: [results/input_size_validation.md](results/input_size_validation.md).
 - Kết quả smoke webcam, không phải ground truth lớp học: [results/webcam_smoke.md](results/webcam_smoke.md).
 - Hướng đầu chưa được hiệu chuẩn theo camera/bảng và chưa đánh giá; coi là không xác định.
-- `efficientdet_lite2.tflite` và các weights khác chưa được xác nhận tương thích với cùng pipeline/nhãn để so sánh công bằng.
+- [Đối chứng EfficientDet Lite2 và YOLO11n-head](results/person_comparison.md) đã chạy được với MediaPipe. Cần nhãn số người nhìn thấy để so độ chính xác.
 - Không suy luận sự tập trung, cảm xúc, ý định hoặc danh tính.
 
 Tiến độ và blocker được ghi trong [docs/project_status.md](docs/project_status.md). Quy trình đánh giá xem [docs/evaluation_protocol.md](docs/evaluation_protocol.md) và [docs/labeling_protocol.md](docs/labeling_protocol.md).

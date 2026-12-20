@@ -52,7 +52,7 @@ def label(args, ask=annotate):
             writer = csv.writer(stream)
             writer.writerow(["session_id", "split", "frame", "timestamp_seconds", "count_gt",
                              "ambiguous", "min_count", "max_count", "lighting", "distance",
-                             "occlusion", "posture", "region"])
+                             "occlusion", "posture", "region", "target"])
             index = second = 0
             while True:
                 ok, image = cap.read()
@@ -71,7 +71,7 @@ def label(args, ask=annotate):
                 writer.writerow([args.session, args.split, index, round((index-1)/fps, 3),
                                  "" if uncertain else values[0], str(uncertain).lower(),
                                  values[0], values[-1], args.lighting, args.distance,
-                                 args.occlusion, args.posture, str(args.region)])
+                                 args.occlusion, args.posture, str(args.region), args.target])
                 stream.flush()
                 second += 1
     finally:
@@ -93,6 +93,7 @@ def main():
     parser.add_argument("--occlusion", choices=["it", "vua", "nhieu"])
     parser.add_argument("--posture", choices=["ngoi", "dung", "hon_hop"])
     add_region(parser)
+    parser.add_argument("--target", choices=("heads", "visible_people"), default="heads")
     args = parser.parse_args()
     if args.distance is not None and (not math.isfinite(args.distance) or args.distance <= 0):
         parser.error("Khoảng cách phải dương.")
