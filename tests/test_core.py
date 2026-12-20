@@ -64,6 +64,17 @@ class TemporalCountTests(unittest.TestCase):
         still_person = person_tracker.update([person_box], 1.1)
         self.assertTrue(still_person[0]["detected"])
 
+    def test_occluded_head_keeps_track_id_after_short_gap(self):
+        tracker = PersonTracker()
+        detection = (((20, 20, 40, 40)), .9)
+        tracker.update([detection], 1.0)
+        first_visible = tracker.update([detection], 1.1)[0]
+        tracker.update([], 1.3)
+        reappeared = tracker.update([detection], 1.5)[0]
+        self.assertEqual(reappeared["id"], first_visible["id"])
+        self.assertEqual(len(tracker.tracks), 1)
+        self.assertTrue(reappeared["detected"])
+
 
 class CountEvaluatorTests(unittest.TestCase):
     def test_submillisecond_timestamp_difference_rejected(self):
