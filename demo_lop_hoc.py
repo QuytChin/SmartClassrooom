@@ -881,7 +881,7 @@ def main():
             "frame", "timestamp_seconds", "detected_count", "smoothed_count",
             "inference_ms", "processing_fps", "width", "height", "source",
             "source_fps_reported", "model", "confidence", "imgsz", "preprocess",
-            "roi_filter", "tiling",
+            "roi_filter", "tiling", "window_fullscreen",
             "board_count", "other_count", "unknown_count", "unknown_rate",
             "pose_status", "pose_ms", "usable_faces", "matched_faces",
             "smoothing", "median_window", "confirmed_count",
@@ -1031,6 +1031,7 @@ def main():
                         "preprocess": args.preprocess,
                         "roi_filter": person_detector.enable_roi_filter,
                         "tiling": "auto" if not args.no_tiling else "off",
+                        "window_fullscreen": str(fullscreen).lower(),
                     })
                     if args.headless:
                         if args.max_frames and source_frame_index >= args.max_frames:
