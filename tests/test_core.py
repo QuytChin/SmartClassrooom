@@ -53,6 +53,18 @@ class TemporalCountTests(unittest.TestCase):
 
 
 class CountEvaluatorTests(unittest.TestCase):
+    def test_submillisecond_timestamp_difference_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            truth=root/"gt.csv"
+            pred=root/"pred.csv"
+            self._write_csv(truth,["frame","count_gt","timestamp_seconds"],
+                            [{"frame":1,"count_gt":1,"timestamp_seconds":"0.000"}])
+            self._write_csv(pred,["frame","detected_count","timestamp_seconds"],
+                            [{"frame":1,"detected_count":1,"timestamp_seconds":"0.001"}])
+            with self.assertRaises(ValueError):
+                evaluate(truth,pred)
+
     def _write_csv(self, path, fieldnames, rows):
         with path.open("w", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, fieldnames=fieldnames)

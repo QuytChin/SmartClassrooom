@@ -9,6 +9,7 @@ import cv2
 
 from demo_lop_hoc import PersonDetector
 from evaluation.evaluate_counts import evaluate, markdown, read_csv
+from ultralytics import YOLO
 
 
 def lite2(threshold):
@@ -28,7 +29,14 @@ def count_people(model, rgb):
                for det in model.detect(image).detections)
 
 
-def compare(video, labels, output, head_threshold=.10, body_threshold=.25):
+def count_yolo_people(model, rgb, threshold):
+    result = model.predict(rgb, imgsz=640, classes=[0], conf=threshold,
+                           iou=.5, max_det=300, verbose=False)[0]
+    return len(result.boxes)
+
+
+def compare(video, labels, output, yolo_threshold=.25, body_threshold=.25,
+            yolo_model=None, target="visible_people"):
     rows = read_csv(labels)
     if not rows or any(r.get("target") != "visible_people" for r in rows):
         raise ValueError("Cần nhãn visible_people cho cả hai detector.")
@@ -37,15 +45,19 @@ def compare(video, labels, output, head_threshold=.10, body_threshold=.25):
     frames = {int(r["frame"]) for r in rows}
     if len(frames) != len(rows) or min(frames) < 1:
         raise ValueError("Chỉ số frame phải dương và duy nhất.")
-    if not all(.01 <= x <= .99 for x in (head_threshold, body_threshold)):
+    if not all(.01 <= x <= .99 for x in (yolo_threshold, body_threshold)):
         raise ValueError("Ngưỡng phải trong khoảng 0,01–0,99.")
-    logs = {"11n-head": [], "EfficientDet-Lite2": []}
+    if target != "visible_people":
+        raise ValueError("Person comparison requires visible_people annotations.")
+    logs = {"YOLO11n-COCO-person": [], "EfficientDet-Lite2": []}
     cap = cv2.VideoCapture(str(video))
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
         if not cap.isOpened() or not math.isfinite(fps) or fps < 1:
             raise ValueError("Không mở được video hoặc thiếu FPS.")
-        with PersonDetector("11n-head.pt") as head, lite2(body_threshold) as body:
+        model_path = Path(yolo_model) if yolo_model else Path(__file__).resolve().parents[1] / "yolo11n.pt"
+        yolo = YOLO(str(model_path))
+        with lite2(body_threshold) as body:
             for i in range(1, max(frames)+1):
                 ok, image = cap.read()
                 if not ok:
@@ -53,14 +65,14 @@ def compare(video, labels, output, head_threshold=.10, body_threshold=.25):
                 if i not in frames:
                     continue
                 rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-                for name, threshold in zip(logs, (head_threshold, body_threshold)):
+                for name, threshold in zip(logs, (yolo_threshold, body_threshold)):
                     start = perf_counter()
-                    if name == "11n-head":
-                        n = len(head.process(rgb, confidence=threshold, preprocess="original"))
+                    if name == "YOLO11n-COCO-person":
+                        n = count_yolo_people(yolo, rgb, threshold)
                     else:
                         n = count_people(body, rgb)
                     elapsed = (perf_counter() - start) * 1000
-                    logs[name].append(dict(frame=i, timestamp_seconds=round((i-1)/fps, 3),
+                    logs[name].append(dict(frame=i, timestamp_seconds=(i-1)/fps,
                                            detected_count=n, inference_ms=round(elapsed, 4),
                                            model=name, confidence=threshold, preprocess="original",
                                            target="visible_people"))
@@ -76,7 +88,7 @@ def compare(video, labels, output, head_threshold=.10, body_threshold=.25):
             writer.writerows(records)
         runs[name] = evaluate(labels, path)
         runs[name]["display_name"] = name
-    note = (f"\nĐếm người nhìn thấy trên toàn ảnh. Lượt 1 dùng YOLO11n-head ở {head_threshold}, "
+    note = (f"\nĐếm người nhìn thấy trên toàn ảnh. Lượt 1 dùng YOLO11n COCO person ở {yolo_threshold}, "
             f"lượt 2 dùng EfficientDet Lite2 person ở {body_threshold}. "
             "Chỉ chạy inference trên frame có nhãn, gồm lần gọi đầu. Không cộng hai số đếm.\n")
     (output / "comparison.md").write_text(markdown(runs) + note, encoding="utf-8")
@@ -86,13 +98,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("video", "labels", "output"):
         parser.add_argument(name, type=Path)
-    parser.add_argument("--head-threshold", type=float, default=.10)
+    parser.add_argument("--yolo-threshold", type=float, default=.25)
+    parser.add_argument("--yolo-model", type=Path)
     parser.add_argument("--body-threshold", type=float, default=.25)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Chọn thư mục kết quả mới.")
     try:
-        compare(**vars(args))
+        values = vars(args)
+        compare(**values)
     except (OSError, ValueError, RuntimeError, ImportError) as exc:
         parser.error(str(exc))
 

@@ -52,13 +52,18 @@ def label(args, ask=annotate):
             writer = csv.writer(stream)
             writer.writerow(["session_id", "split", "frame", "timestamp_seconds", "count_gt",
                              "ambiguous", "min_count", "max_count", "lighting", "distance",
-                             "occlusion", "posture", "region", "target"])
+                             "occlusion", "posture", "region", "target", "annotation_status"])
             index = second = 0
+            complete = False
             while True:
                 ok, image = cap.read()
                 if not ok:
                     if index == 0:
                         raise ValueError("Video không có frame.")
+                    writer.writerow([args.session,args.split,"","","","", "", "", args.lighting,
+                                     args.distance,args.occlusion,args.posture,str(args.region),
+                                     args.target,"complete"])
+                    stream.flush()
                     return second
                 index += 1
                 if index != 1 + round(second * fps):
@@ -66,7 +71,17 @@ def label(args, ask=annotate):
                 args.region.draw(image)
                 values = ask(image, index)
                 if values is None:
+                    writer.writerow([args.session,args.split,"","","","", "", "", args.lighting,
+                                     args.distance,args.occlusion,args.posture,str(args.region),
+                                     args.target,"incomplete"])
+                    stream.flush()
                     return second
+                if values[0] < 0 or values[-1] < values[0] or (len(values) == 2 and values[0] == values[1]):
+                    writer.writerow([args.session,args.split,"","","","", "", "", args.lighting,
+                                     args.distance,args.occlusion,args.posture,str(args.region),
+                                     args.target,"incomplete"])
+                    stream.flush()
+                    raise ValueError("Khoảng nhãn phải có min < max và count không âm.")
                 uncertain = len(values) > 1
                 writer.writerow([args.session, args.split, index, round((index-1)/fps, 3),
                                  "" if uncertain else values[0], str(uncertain).lower(),

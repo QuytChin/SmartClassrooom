@@ -7,6 +7,21 @@ from evaluation.region import Region
 
 
 class LabelTests(unittest.TestCase):
+    def test_annotation_status_and_reversed_range(self):
+        from argparse import Namespace
+        from evaluation.label_video import label
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"labels.csv"
+            args=Namespace(video="outputs/smoke.avi",output=output,session=1,split="test",
+                           lighting=None,distance=None,occlusion=None,posture=None,
+                           region=Region(),target="heads")
+            with self.assertRaises(ValueError):
+                label(args,lambda image,frame:[5,3])
+            import csv
+            with output.open(encoding="utf8") as stream:
+                rows=list(csv.DictReader(stream))
+            self.assertEqual(rows[-1]["annotation_status"],"incomplete")
+
     def test_region_edges_and_mismatched_labels(self):
         region = Region.parse("0.25,0,0.75,1")
         boxes = [((x-5, 0, x+5, 10), .8) for x in (24, 25, 74, 75)]
