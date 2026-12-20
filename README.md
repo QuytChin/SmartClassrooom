@@ -28,10 +28,15 @@ Chọn camera trong cửa sổ; `C` thử camera kế tiếp, `I`/nút NAP ANH c
 Để đối chiếu với nhãn thủ công CSV (`frame,count_gt`):
 
 ```powershell
-python evaluation/evaluate_counts.py labels.csv outputs/original.csv outputs/clahe.csv --output outputs/metrics.json
+python evaluation/label_video.py .\sample.mp4 outputs/labels.csv --session 1 --split test --lighting binh_thuong --distance 4 --occlusion it --posture ngoi
+python evaluation/evaluate_counts.py outputs/labels.csv outputs/original.csv outputs/clahe.csv --output outputs/metrics.json --markdown outputs/metrics.md
 ```
 
 Chấp nhận các biến thể tiền xử lý `original`, `gaussian3`, `gaussian5`, `gamma`, `clahe`, `adaptive`. Frame log có số đếm, thời gian inference, FPS vòng xử lý, kích thước frame, nguồn và cấu hình model. Evaluator nhận nhiều CSV để nhận ΔMAE/ΔFPS so với log `original`; chỉ ghép frame có nhãn tương ứng. `inference_fps` chỉ tính detector; `mean_processing_fps` là trung bình FPS vòng đọc/xử lý/hiển thị, gồm thêm thời gian I/O và UI.
+
+Mỗi clip có FPS cố định dùng một CSV mới. Gán nhãn trước khi xem dự đoán. Các điều kiện ví dụ trên áp dụng cho cả clip, hãy điền theo thực tế hoặc bỏ tùy chọn nếu chưa biết. Nhập số đầu, nhấn Enter để lưu, Backspace để sửa, Esc để kết thúc. Nhập khoảng như `12-14` nếu chưa chắc. Công cụ lấy một frame mỗi giây từ frame 1 tại 0 giây. Mỗi mẫu đã nhập được ghi ngay xuống đĩa. Không lưu ảnh.
+
+Báo cáo loại mẫu mơ hồ, tách nhóm điều kiện và dùng thứ tự log trên dòng lệnh để đánh số lượt. Chạy thêm với `--smoothed --markdown outputs/smoothed.md` để so số ước lượng. Giữ cùng clip, model và cấu hình khi so tiền xử lý. Các log cần cùng frame và timestamp. Dùng đúng một log original để có chênh lệch tổng. Kiểm tra tên clip trước khi chạy vì hai video có thể có cùng lịch frame.
 
 ## Hướng đầu thử nghiệm
 

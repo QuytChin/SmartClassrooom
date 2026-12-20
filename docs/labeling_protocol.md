@@ -23,10 +23,10 @@ Ví dụ schema frame-level:
 
 ```csv
 session_id,timestamp_seconds,frame,count_gt,ambiguous,lighting,occlusion,distance
-S01,12.0,360,18,false,binh_thuong,it,giua
+1,12.0,361,18,false,binh_thuong,it,4
 ```
 
-`session_id` chỉ nhận mã ngẫu nhiên cho phiên, không chứa tên/ID; file video gốc giữ ở vùng local có quyền truy cập hạn chế.
+`session_id` là mã số ngẫu nhiên cho phiên. Ví dụ dùng 30 FPS, frame 1 ở mốc 0 giây. Công cụ [label_video.py](../evaluation/label_video.py) ghi khoảng cách thực tế theo mét nếu có, kèm split, tư thế và hai biên số đếm. Giữ video gốc cục bộ. Dùng cùng mã và split cho các clip thuộc cùng phiên, mỗi clip một file nhãn riêng.
 
 ## Hướng đầu/thân
 
