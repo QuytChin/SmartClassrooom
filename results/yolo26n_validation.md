@@ -26,8 +26,21 @@ Per-image CSV and JSON from the sweep are in ignored `outputs/` under `yolo26n_s
 - Validation: 815 images, 1,942 Head boxes, 1,553 Person boxes.
 - Dataset YAML: ignored `.codex-build/openimages_head_person_v1/dataset.yaml`.
 
-Fine-tuning started from the two-class CrowdHuman checkpoint on CPU (`Intel Core i7-13620H`, PyTorch 2.16.0+cpu, Ultralytics 8.4.250), seed 2026, batch 4, imgsz 640, 10 epochs. At the first 12 batches the observed moving estimate was roughly 65–80 minutes per epoch; this run is still in progress. Do not use its output as a result until validation finishes and the checkpoint has been evaluated on held-out data.
+Fine-tuning was tried from the two-class CrowdHuman checkpoint on CPU (`Intel Core i7-13620H`, PyTorch 2.16.0+cpu, Ultralytics 8.4.250), seed 2026, batch 4, imgsz 640. The epoch 1 checkpoint was evaluated on the separate SCUT Part A validation split before making a model choice.
+
+### One-epoch fine-tune check
+
+The complete epoch 1 checkpoint was compared with the original on the same 400-image SCUT Part A validation split, at imgsz 960/confidence 0.05, no tiling and no ROI filter. The run was stopped during epoch 2 because epoch 1 alone took 1,102 seconds on the laptop CPU; the partial epoch was not used.
+
+| Checkpoint | P@0.50 | R@0.50 | mAP50 | mAP50–95 | Count MAE | Exact count | Detector FPS* |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Original CrowdHuman | 0.808 | **0.689** | **0.649** | **0.272** | **7.07** | **13.75%** | 17.04 |
+| Open Images fine-tune, epoch 1 | 0.797 | 0.644 | 0.596 | 0.235 | 7.70 | 13.50% | 6.86 |
+
+The fine-tune did not improve the held-out head metrics, so the app keeps the original checkpoint. Fine-tuned weights remain local under ignored `.codex-build/` and are not selected or pushed. This single epoch is an early-stopping comparison, not a completed ten-epoch experiment.
+
+*The original speed came from the earlier standalone sweep. The fine-tuned speed was measured after stopping training, with normal run-to-run CPU variation; accuracy/count metrics are the basis for this decision. The laptop has an Intel Core i7-13620H, 16 logical CPUs and 16 GiB system RAM, with CPU-only PyTorch. Detector FPS excludes face recognition, tracking, display and I/O; peak app RAM and end-to-end classroom FPS have not been measured.*
 
 ## Next evaluation gate
 
-After the training run, compare the original and fine-tuned checkpoints on SCUT Part A validation at the same configuration. Keep the original if fine-tuning does not improve the validation objective. Then evaluate the selected checkpoint once on SCUT Part A test and the separate official SCUT Part B test. These datasets contain Head labels only; Person-class quality needs a two-class annotated held-out set. No project-owned classroom clip with independent count or orientation labels is available yet.
+Because the epoch 1 fine-tune checkpoint was worse than the original on the same SCUT validation split, the original remains selected. Evaluate it on SCUT Part A test and the separate official SCUT Part B test. These datasets contain Head labels only; Person-class quality needs a two-class annotated held-out set. No project-owned classroom clip with independent count or orientation labels is available yet.
