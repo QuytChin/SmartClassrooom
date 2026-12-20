@@ -8,7 +8,7 @@ python demo_lop_hoc.py --source camera --max-frames 16 --model 11n-head.pt --con
 
 ## Lượt camera có hình
 
-Camera 0 mở ở 1280×720; driver báo 30 FPS. Với 11n-head, confidence 0,10 và preprocessing gốc, 16 frame cho kết quả:
+Camera 0 mở ở 1280×720; driver báo 30 FPS. Với 11n-head, confidence 0,10, `imgsz=640` và preprocessing gốc, 16 frame cho kết quả:
 
 | Chỉ số | Giá trị |
 |---|---:|

@@ -10,7 +10,7 @@ Quy tắc count, hướng và nhãn unknown được ghi trong [`labeling_protoc
 
 ## So sánh
 
-Chạy từng cấu hình trên đúng cùng frame và nhãn: `original`, Gaussian 3×3, Gaussian 5×5, Gamma (γ=0.85), CLAHE (clip limit=1.5/grid 8×8), adaptive. Giữ model, confidence, NMS, input size cố định. Chọn confidence trên validation (SCUT Part A `val.txt`) rồi giữ nguyên cho test (`test.txt`); grid đã thử chọn 0,10 cho v8s. Evaluator đặt confidence mặc định 0,10 nhưng khuyến nghị truyền rõ `--confidence` để tái lập. Ghi version model và nguồn weights. Dùng `evaluation/evaluate_counts.py labels.csv run_original.csv run_clahe.csv` cho log của ứng dụng video. Chỉ so sánh EfficientDet Lite2 nếu pipeline TFLite tạo được box tương thích và chạy trên cùng tập; nếu không, ghi chưa so sánh.
+Chạy từng cấu hình trên đúng cùng frame và nhãn: `original`, Gaussian 3×3, Gaussian 5×5, Gamma (γ=0.85), CLAHE (clip limit=1.5/grid 8×8), adaptive. Giữ model, confidence, NMS và `imgsz` cố định khi đo preprocessing. Chọn confidence trên validation (SCUT Part A `val.txt`) rồi giữ nguyên cho test (`test.txt`); grid đã thử chọn 0,10 cho v8s ở `imgsz=640`. Evaluator đặt confidence mặc định 0,10 và `imgsz=640` nhưng khuyến nghị truyền rõ `--confidence`/`--imgsz` để tái lập. Ghi version model và nguồn weights. Dùng `evaluation/evaluate_counts.py labels.csv run_original.csv run_clahe.csv` cho log của ứng dụng video. Chỉ so sánh EfficientDet Lite2 nếu pipeline TFLite tạo được box tương thích và chạy trên cùng tập; nếu không, ghi chưa so sánh.
 
 ## Hướng đầu
 

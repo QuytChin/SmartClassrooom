@@ -2,7 +2,7 @@
 
 ## Thiết lập
 
-SCUT-HEAD Part A `val.txt`, 400 ảnh. Giữ cố định YOLO v8s, confidence 0,10, preprocessing `original`, class mapping và NMS. Chỉ thay hai yếu tố trong code: lọc ROI bằng ngưỡng Otsu + opening/closing + tỷ lệ thành phần liên thông; và crop chồng lấp tự động khi ảnh rộng từ 1600 px. Đây là validation, không dùng test để chọn.
+SCUT-HEAD Part A `val.txt`, 400 ảnh. Giữ cố định YOLO v8s, confidence 0,10, `imgsz=640`, preprocessing `original`, class mapping và NMS. Chỉ thay hai yếu tố trong code: lọc ROI bằng ngưỡng Otsu + opening/closing + tỷ lệ thành phần liên thông; và crop chồng lấp tự động khi ảnh rộng từ 1600 px. Đây là validation, không dùng test để chọn.
 
 | ROI filter | Tiling | MAE | Exact-count (%) | Inference FPS | Tổng dự đoán |
 |---|---|---:|---:|---:|---:|

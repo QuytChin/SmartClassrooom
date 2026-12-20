@@ -9,9 +9,14 @@
 | v8s-head.pt | 8.95 | 11.6 | 16.33 | 74.8 |
 | 11n-head.pt | 7.35 | 10.2 | 34.28 | 71.8 |
 
-Both runs use the same test split, input size, class mapping, preprocessing (`original`), confidence (0.10), NMS configuration, and CPU runtime. The confidence threshold came from the separate 400-image `val.txt` split using v8s. This is an equal-threshold model comparison, not independently tuned thresholds for each model.
+Both runs use the same test split, input size (`imgsz=640`), class mapping, preprocessing (`original`), confidence (0.10), NMS configuration, and CPU runtime. The confidence threshold came from the separate 400-image `val.txt` split using v8s. This is an equal-threshold model comparison, not independently tuned thresholds for each model.
 
 The recorded run configuration keeps the ROI segmentation/morphology filter on. Tiling is set to `auto`; none of the 500 test or 400 validation images reaches the 1,600-pixel width trigger, so these aggregate results do not exercise tiling.
+
+## Ablations
+
+- ROI segmentation/morphology and tiling on validation: [roi_filter_tiling_ablation.md](roi_filter_tiling_ablation.md).
+- Inference input sizes 640, 960, and 1280 on validation: [input_size_validation.md](input_size_validation.md). The 640 setting had the lowest MAE and highest inference FPS in this run.
 
 ## Preprocessing at v8s, confidence 0.10
 

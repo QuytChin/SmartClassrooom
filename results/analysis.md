@@ -7,6 +7,7 @@ Cập nhật: 20/12/2026. Đây là ghi chú kết quả để tiếp tục phâ
 - 500 ảnh thuộc `test.txt`, dùng bounding box đầu do SCUT-HEAD Part A cung cấp; tổng ground truth 17.218 đầu.
 - Chọn confidence 0,10 từ 400 ảnh `val.txt` bằng MAE v8s, sau đó giữ nguyên ngưỡng khi chạy test.
 - Cùng input, class mapping, NMS và preprocessing `original` trong so sánh hai model.
+- YOLO `imgsz=640` cho các bảng chính; tile tự động chỉ dùng nếu chiều rộng từ 1.600 px.
 - FPS chỉ tính thời gian inference của detector; không gồm giải mã ảnh, hiển thị hoặc I/O.
 - Môi trường hiện tại: Windows 11, Python 3.12.10, Intel i7-13620H, PyTorch CPU; không có CUDA.
 

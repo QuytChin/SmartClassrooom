@@ -24,6 +24,7 @@ def main():
     parser.add_argument("--data", default="data/SCUT_HEAD_Part_A")
     parser.add_argument("--model", default="v8s-head.pt")
     parser.add_argument("--confidence", type=float, default=0.10)
+    parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--split", choices=("train", "val", "test"), default="test")
     parser.add_argument("--preprocess", choices=("original", "gaussian3", "gaussian5", "gamma", "clahe", "adaptive"), default="original")
     parser.add_argument("--limit", type=int, default=0, help="0 evaluates the entire official test split")
@@ -36,6 +37,8 @@ def main():
         parser.error("--confidence phải nằm trong khoảng 0.01–0.99")
     if args.limit < 0:
         parser.error("--limit không được âm")
+    if args.imgsz < 32:
+        parser.error("--imgsz cần từ 32 pixel trở lên")
 
     root = Path(args.data)
     split = (root / f"ImageSets/Main/{args.split}.txt").read_text(encoding="utf-8").split()
@@ -57,7 +60,12 @@ def main():
                 raise FileNotFoundError(f"Không đọc được ảnh {image_path}")
             rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
             started = time.perf_counter()
-            detections = detector.process(rgb, args.confidence, args.preprocess)
+            detections = detector.process(
+                rgb,
+                confidence=args.confidence,
+                preprocess=args.preprocess,
+                imgsz=args.imgsz,
+            )
             elapsed_ms = (time.perf_counter() - started) * 1000
             count_gt = annotation_count(xml_path)
             rows.append({
@@ -68,6 +76,7 @@ def main():
                 "inference_ms": round(elapsed_ms, 3),
                 "preprocess": args.preprocess,
                 "confidence": args.confidence,
+                "imgsz": args.imgsz,
                 "model": args.model,
                 "roi_filter": not args.no_roi_filter,
                 "tiling": "auto" if not args.no_tiling else "off",
@@ -82,6 +91,7 @@ def main():
         "samples": len(rows),
         "model": args.model,
         "confidence": args.confidence,
+        "imgsz": args.imgsz,
         "preprocess": args.preprocess,
         "roi_filter": not args.no_roi_filter,
         "tiling": "auto" if not args.no_tiling else "off",

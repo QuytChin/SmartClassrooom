@@ -145,7 +145,13 @@ class PersonDetector:
         area_ratio = largest_area / max(roi.shape[0] * roi.shape[1], 1)
         return HEAD_COMPONENT_MIN_RATIO <= area_ratio <= HEAD_COMPONENT_MAX_RATIO
 
-    def process(self, rgb_frame, confidence=HEAD_SCORE_THRESHOLD, preprocess="adaptive"):
+    def process(
+        self,
+        rgb_frame,
+        confidence=HEAD_SCORE_THRESHOLD,
+        preprocess="adaptive",
+        imgsz=640,
+    ):
         height, width = rgb_frame.shape[:2]
         crops = [(0, 0, width, height)]
         if self.enable_tiling and width >= TILED_DETECTION_MIN_WIDTH:
@@ -165,7 +171,7 @@ class PersonDetector:
             tile = self._enhance_tile(tile, preprocess)
             result = self.detector.predict(
                 cv2.cvtColor(tile, cv2.COLOR_RGB2BGR),
-                imgsz=640,
+                imgsz=imgsz,
                 classes=[HEAD_CLASS_ID],
                 conf=confidence,
                 iou=0.5,
@@ -686,6 +692,12 @@ def parse_args():
     parser.add_argument("--source", default="camera", help="camera, chỉ số camera, hoặc đường dẫn video")
     parser.add_argument("--model", default="11n-head.pt", help="Tên file weights trong models/")
     parser.add_argument("--confidence", type=float, default=HEAD_SCORE_THRESHOLD)
+    parser.add_argument(
+        "--imgsz",
+        type=int,
+        default=640,
+        help="Kích thước inference YOLO; tăng để thử đầu nhỏ, đổi lại tốc độ",
+    )
     parser.add_argument("--preprocess", choices=("original", "gaussian3", "gaussian5", "gamma", "clahe", "adaptive"), default="original")
     parser.add_argument("--output", default="outputs/classroom_count_stats.csv")
     parser.add_argument("--frame-log", default="outputs/frame_counts.csv")
@@ -716,6 +728,8 @@ def main():
         raise SystemExit("--confidence cần nằm trong khoảng 0.01–0.99")
     if args.max_frames < 0:
         raise SystemExit("--max-frames không được âm")
+    if args.imgsz < 32:
+        raise SystemExit("--imgsz cần từ 32 pixel trở lên")
     # Load the model before opening cameras so setup errors don't lock them.
     person_detector = PersonDetector(
         args.model,
@@ -786,7 +800,7 @@ def main():
         fieldnames=[
             "frame", "timestamp_seconds", "detected_count", "smoothed_count",
             "inference_ms", "processing_fps", "width", "height", "source",
-            "source_fps_reported", "model", "confidence", "preprocess",
+            "source_fps_reported", "model", "confidence", "imgsz", "preprocess",
             "roi_filter", "tiling",
         ],
     )
@@ -854,7 +868,10 @@ def main():
                     previous_timestamp_ms = timestamp_ms
                     inference_started = time.perf_counter()
                     person_detections = detector.process(
-                        rgb, confidence=args.confidence, preprocess=args.preprocess
+                        rgb,
+                        confidence=args.confidence,
+                        preprocess=args.preprocess,
+                        imgsz=args.imgsz,
                     )
                     inference_ms = (time.perf_counter() - inference_started) * 1000
                     source_frame_index += 1
@@ -899,6 +916,7 @@ def main():
                         ),
                         "model": args.model,
                         "confidence": args.confidence,
+                        "imgsz": args.imgsz,
                         "preprocess": args.preprocess,
                         "roi_filter": not args.no_roi_filter,
                         "tiling": "auto" if not args.no_tiling else "off",
