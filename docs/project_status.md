@@ -1,36 +1,35 @@
 # Tiến độ SmartClassroom
 
-Cập nhật: 2026-12-20. Nhánh: `smartclassroom-upgrade`.
+Cập nhật: 2026-12-21 (giờ Việt Nam). Nhánh làm việc: `smart`, theo dõi `origin/smart`; không phát triển trên `main`.
 
-## Checklist
+## Trạng thái theo phần việc
 
-| Phase | Trạng thái | Bằng chứng / việc còn lại |
+| Phần | Trạng thái | Bằng chứng và việc còn thiếu |
 |---|---|---|
-| 1. Kiểm kê, baseline | Hoàn thành | Python 3.12.10, Windows 11, Intel UHD; baseline ban đầu dừng ở `ModuleNotFoundError: mediapipe`. Đã tạo `.venv` và cài dependencies. Đề cương có 2 bảng kết quả đều để trống. |
-| 2. Dữ liệu và nhãn | Công cụ hoàn chỉnh; dữ liệu mục tiêu còn thiếu | Đã tải cục bộ SCUT-HEAD Part A theo academic-only terms. Test 500 và val 400 dùng box head do bộ dữ liệu cung cấp. Có labeler, blind sampler, protocol và evaluator agreement giữa hai lượt; chưa có video lớp do người dùng thu/consent để áp dụng. |
-| 3. Detector và tiền xử lý | Benchmark ảnh và video ngoài miền | Đã đo head detector trên SCUT Part A test 500 và ablation trên validation. Đã chạy YOLO11 COCO person với EfficientDet Lite2 trên 18 mốc MOT17-09. Đây là cảnh người đi bộ ngoài trời, không phải lớp học. Xem [kết quả](../results/mot17_09.md). |
-| 4. Hướng đầu | Có pipeline và tool annotation; chưa đo accuracy | Có calibration thử, per-head pose log, GUI labeler vẽ box/nhãn từng đầu, IoU evaluator accuracy/macro-F1. Đã đối chiếu trục +Z với canonical model và xử lý uniform scale; chưa có clip lớp hoặc test orientation độc lập để xác nhận nhãn theo góc camera/profile thực tế. SCUT chỉ ghép 4/11.821 proposals ở 24 px. [Đo độ phủ và giới hạn](../results/pose.md). |
-| 5. Ứng dụng | Luồng đếm và pose log chạy; GUI đếm đã thử | CLI camera/video, headless video, chọn model/confidence/preprocessing/`imgsz`, giới hạn frame, session CSV, frame log và per-head pose log. GUI webcam đã chạy 16 frame rồi tự đóng; driver báo 1280×720, 30 FPS. Clean env riêng cho pose cài `requirements_pose.txt`, `pip check` đạt; smoke synthetic 8 frame có header pose log nhưng không có box vì fixture không có người. Chi tiết smoke và giới hạn ở `results/webcam_smoke.md`, `results/pose.md` và `results/parallel_install_audit.md`; đây không phải ground truth hay kết quả lớp học. |
-| 6. Đánh giá | Một phần | Có SCUT và MOT17 ngoài miền. Có manual orientation annotator/evaluator nhưng chưa có clip camera lớp mục tiêu được gán nhãn; accuracy/macro-F1 hướng chưa đo. |
-| 7. Markdown | Đang hoàn thiện | Đang đồng bộ phân tích, protocol và audit Markdown để người dùng xem. Slide, DOCX/PDF và ZIP được hoãn theo chỉ đạo mới nhất. |
+| Source và tích hợp SMART ROOM | Đã tích hợp | Điện thoại là luồng điểm danh chính; camera lớp đếm/quan sát, tên chỉ ghép với hồ sơ đã duyệt trong DB cục bộ. Camera không tự ghi điểm danh. Hướng dẫn chạy: [CAMERA_CLASSROOM_GUIDE.md](../CAMERA_CLASSROOM_GUIDE.md). Chưa thử đầu-cuối với Camo và điện thoại trong lượt hiện tại. |
+| API và bảo vệ luồng | Đã kiểm tra | API smoke trên DB dùng tạm: dashboard ẩn danh 401, giáo viên hợp lệ 200, quan sát camera thiếu Bearer 401, QR thiếu xác thực 401. Bộ test repo: 52/52 qua `python -m unittest discover -v`. |
+| Detector đầu | Đang so sánh và train | Baseline 11n-head có trong [analysis](../results/analysis.md). YOLO11n fine-tune trên SCUT Part A đang chạy CPU, 960 px, batch 2, tối đa 80 epoch; CSV lưu 4 epoch, validation mAP50 là 0,883 / 0,899 / 0,909 / 0,916. Chưa có kết quả cuối. YOLO26s COCO-pretrained đã được tải, checksum xác nhận và khởi tạo được với Ultralytics 8.4.250; chưa được huấn luyện/đánh giá cho lớp head. |
+| Dữ liệu head và đánh giá detector | Đang mở rộng | SCUT Part A/B train/val/test cùng VGG Hollywood Heads đã chuẩn bị cục bộ. Hollywood Heads gồm 1.122 frame video có annotation, chia theo 33 nhóm phim thành train 777, val 172, test 173; frame cùng phim không rò giữa split. Gói train hiện có 3.320 train và 1.034 val; test được giữ riêng. Đang tải Open Images V6 head boxes + license metadata và UCO-LAEO clips/annotations; hai nguồn này chưa được đưa vào train. Chưa có benchmark trên video lớp mục tiêu. |
+| Nhận dạng danh tính | Chỉ từ DB cục bộ | Code chỉ ghép tên với hồ sơ đã đăng ký/duyệt trong DB. Test dùng SQLite tạm và vector tổng hợp; không có dữ liệu sinh viên thật được thêm vào DB. Vì vậy chưa có bằng chứng nhận diện danh tính thật. |
+| Hướng đầu | Pipeline có, độ đúng chưa xác nhận | Có log theo đầu và công cụ gán nhãn/đánh giá; chưa có tập video lớp độc lập để báo accuracy/macro-F1. Các thống kê pose hiện có nêu trong [pose results](../results/pose.md). |
+| Tài liệu | Markdown đang cập nhật | Ghi nhận dữ liệu và kết quả đo trong repo dưới dạng Markdown để người dùng xem. Slide, Word/PDF và ZIP đang hoãn; chỉ làm khi người dùng nói ok. |
 
-## Baseline và quyết định
+## Các kết quả đang dùng làm mốc
 
-- Đã đo [precision, recall và AP trên 500 ảnh](../results/boxes.md). Kết quả cho thấy nhiều ảnh đếm đúng tổng vẫn có lỗi định vị.
-- Cài mới Python 3.12 từ `requirements_demo.txt` dùng `opencv-python` 5.1.0.95. `pip check` đạt. `requirements_pose.txt` cài MediaPipe trong môi trường pose riêng. Suite gần nhất có 29 test đạt ở cả core-clean và pose-clean. Video tổng hợp xử lý 8/8 frame. Đã kiểm tra video thiếu và đường dẫn model ngoài thư mục.
+- SCUT Part A test 500 ảnh: 11n-head pretrained MAE 7,35 đầu/ảnh, exact count 10,2%, inference 34,28 FPS ở confidence 0,10; đây là ảnh tĩnh ngoài miền camera lớp.
+- Video MOT17-09: đối chứng pedestrian ngoài trời, 18 mốc có nhãn; kết quả ở [mot17_09.md](../results/mot17_09.md). Đây không phải head detector hay cảnh lớp học.
+- Video smoke 30 frame xác nhận pipeline xử lý video và ghi CSV, chưa có ground truth tương ứng nên không phải kết quả accuracy.
+- Training hiện tại chạy bằng CPU trên máy Windows 11 / Intel UHD, không dùng GPU CUDA. Thời gian hoàn tất chưa thể ước lượng chính xác từ hai epoch đầu.
 
-- Repo ban đầu: `b2c6c6d` (`main` theo dõi `origin/main`). Tạo nhánh làm việc trước khi sửa; file `huongdan.md` là file untracked do người dùng cung cấp.
-- Lệnh baseline: `python -c "import demo_lop_hoc"`; lỗi đầu tiên là thiếu `mediapipe`. Chưa chạy webcam hoặc inference.
-- Code hiện kết hợp head detector, tiling, tiền xử lý thích nghi và tracking; CLI có nguồn/model/confidence/output. `v8s-head.pt` là model head detection class 0 theo model card, AGPL-3.0; thông tin nguồn nằm trong `docs/model_sources.md`.
-- Không tải dữ liệu riêng tư lên dịch vụ ngoài và không thêm số liệu vào bảng đề cương nếu chưa đo. Các metric trong `results/` là kết quả evaluator chạy trên SCUT test split, không phải kết quả video lớp học.
-- Dependencies cài trong `.venv` từ `requirements_demo.txt`; xác nhận import OpenCV 5.1.0, Ultralytics 8.4.250, PyTorch 2.16.0+cpu. Synthetic smoke video: 8/8 frame được xử lý và log ghi đúng schema; inference time quan sát khoảng 54–194 ms/frame trên video kiểm tra nhân tạo, không dùng làm kết quả benchmark lớp học.
-- Evaluator được smoke test trên 8 frame synthetic với ground truth synthetic (0 người/frame): schema/ghép frame/metric/Δ được tính; số MAE=0 và exact=100% chỉ là kỳ vọng fixture kiểm thử, không phải kết quả đề tài.
+## Hạn chế còn mở
 
-## Rủi ro/blocker
+1. Chưa có video lớp của dự án được phép sử dụng và gán nhãn độc lập; kết quả ngoài miền không chứng minh độ chính xác tại lớp.
+2. Chưa so sánh YOLO26s đã fine-tune với 11n-head trên cùng validation/test và cùng cấu hình.
+3. Chưa đo accuracy/macro-F1 của hướng đầu trong camera mục tiêu.
+4. Chưa kiểm tra end-to-end Camo, điện thoại và camera lớp trong cùng buổi.
+5. Không thêm ảnh, video, embedding hoặc danh tính sinh viên thật vào Git. Nguồn dataset có hạn chế sử dụng cần được ghi trong [data/README.md](../data/README.md) và [model_sources.md](model_sources.md).
+6. Chưa xác nhận LICENSE tổng thể repo hoặc quyền phân phối checkpoint phát sinh từ dữ liệu academic-only.
 
-1. Phần cứng hiện báo Intel UHD, không thấy GPU CUDA; RAM trống thấp tại lúc kiểm kê. Cần đo lại khi chạy.
-2. Chưa có dữ liệu lớp học và đồng thuận; webcam laptop chỉ smoke test luồng vào, không chứng minh độ chính xác đếm lớp.
-3. Chưa xác minh yêu cầu nộp mới nhất trên UTEx vì chưa có phiên đăng nhập; tên thư mục nộp phải dùng thông tin thành viên trong đề cương, nhưng mã SV/tên đại diện cần xác nhận cho mẫu `[G số nhóm]_[Mã số SV]_[Họ tên không dấu]`.
-4. Đã kiểm tra camera vật lý/UI ở cảnh webcam cục bộ; chưa có video lớp học, nhãn thật hoặc đánh giá vị trí camera mục tiêu. Smoke test không dùng để đánh giá độ chính xác.
-5. Chưa có LICENSE dự án được xác nhận bởi chủ sở hữu; kiểm tra AGPL-3.0 của Ultralytics/head weights trước khi phát hành ngoài lớp học.
-6. SCUT-HEAD có annotation do tác giả bộ dữ liệu cung cấp; không đáp ứng yêu cầu ground truth video lớp do người dùng tự gán nhãn. Kết quả chỉ dùng so sánh offline.
+## Nhánh và đồng bộ
+
+Các thay đổi tích hợp và công cụ chuẩn bị SCUT đã được push lên nhánh `smart`; `main` không bị thay đổi. Checkpoint train, dataset và log chi tiết nằm ở thư mục bị Git ignore, không push lên remote.

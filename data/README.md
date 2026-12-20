@@ -19,7 +19,19 @@
 
 ## Combined training split
 
-`training/prepare_scut_head_combined.py` combines only official A/B train and validation partitions, prefixes image IDs by part, and writes to ignored `.codex-build/scut_head_combined_v2`. Prepared counts: train 2,543 images and 61,943 valid boxes; validation 862 images and 22,642 valid boxes. Both official test partitions remain disjoint and are not listed in the YOLO training YAML.
+`training/prepare_scut_head_combined.py` combines official A/B train and validation partitions with the train/validation movie groups from Hollywood Heads. The prepared dataset is local under ignored `.codex-build/scut_head_combined_v3`; IDs are prefixed by source. A/B official test partitions and Hollywood's movie-disjoint test group are excluded from the YOLO training YAML.
+
+The VGG Oxford [Hollywood Heads release](https://www.robots.ox.ac.uk/~vgg/software/headmview/) contains 1,122 annotated keyframes extracted from films, with head and upper-body labels. The downloaded archive is `data/raw/hollywood-heads.zip`, SHA-256 `a8427d1713801b98e8a7fc366ebed89c3fed534ed6e0dd523ba433253097e767`; all 1,129 ZIP members passed integrity checking. The author release does not state a formal redistribution license on the dataset page. Keep the archive, extracted frames and derivative weights local; do not redistribute them. The project divides the 33 film-name groups deterministically into 24 train films (777 frames, 1,465 valid head boxes), 5 validation films (172 frames, 314 boxes) and 4 held-out test films (173 frames, 288 boxes). Splitting by film prevents near-duplicate frames from crossing partitions.
+
+The combined train/validation counts from A/B and Hollywood Heads are 3,320 images and 63,408 valid boxes for training, and 1,034 images and 22,956 valid boxes for validation. The Hollywood test films and SCUT official test partitions remain excluded from training and validation.
+
+## Open Images V6
+
+The [official Open Images V6 download page](https://storage.googleapis.com/openimages/web/download_v6.html) provides per-class bounding boxes and image/license metadata. The project filters class MID `/m/04hgtk` (Human head), ignores group-of boxes, and allows only images whose metadata says CC BY 2.0. Image downloads use the official Open Images dataset bucket. Raw annotation and metadata downloads are in progress under ignored `data/raw/`; image and box counts will be recorded after the filtered subset has been prepared. Do not use the full image set's public CC label as a substitute for checking each selected image's metadata.
+
+## UCO-LAEO video
+
+The [University of Córdoba AVA UCO-LAEO release](https://www.uco.es/investiga/grupos/ava/portfolio/uco-laeo/) describes 129 video shots (3–12 seconds) from TV shows with per-frame head boxes and pair-level looking-at-each-other labels. The source warns that frame annotations can be misaligned with the supplied videos. The official frame/annotation archive and video archive are downloading locally; no train counts or evaluation result are claimed yet. The page does not state a formal data license. Keep video, frames, annotations and any derivative model local; do not redistribute them. The dataset's own sequence split in its code will be inspected before use.
 
 The SCUT Part A archive has a small number of malformed/degenerate box entries: the converter retained 35,671 of 35,675 train XML objects, 14,430 of 14,431 validation objects, and 17,217 of 17,218 test objects. It drops boxes with non-positive clipped width or height. The existing evaluator reads the source test XML directly, so benchmark counts can differ by these degenerate entries.
 

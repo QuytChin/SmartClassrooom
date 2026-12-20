@@ -76,7 +76,57 @@ def copy_part_b(archive: Path, output: Path):
     return result
 
 
-def prepare(part_a: Path, part_b: Path, output: Path):
+def copy_hollywood(source_root: Path, output: Path):
+    result = {}
+    for split in ("train", "val"):
+        image_src = source_root / "images" / split
+        label_src = source_root / "labels" / split
+        image_dst = output / "images" / split
+        label_dst = output / "labels" / split
+        image_dst.mkdir(parents=True, exist_ok=True)
+        label_dst.mkdir(parents=True, exist_ok=True)
+        files = sorted(path for path in image_src.iterdir() if path.is_file())
+        if not files:
+            raise ValueError(f"Hollywood Heads {split} split is empty: {image_src}")
+        boxes = 0
+        for src in files:
+            out_stem = f"H_{src.stem}"
+            shutil.copyfile(src, image_dst / f"{out_stem}{src.suffix.lower()}")
+            labels = label_src / f"{src.stem}.txt"
+            if not labels.is_file():
+                raise FileNotFoundError(labels)
+            text = labels.read_text(encoding="utf-8")
+            (label_dst / f"{out_stem}.txt").write_text(text, encoding="utf-8")
+            boxes += len(text.splitlines())
+        result[f"H_{split}"] = {"images": len(files), "boxes": boxes}
+    return result
+
+
+def copy_openimages(source_root: Path, output: Path):
+    result = {}
+    for split in ("train", "val"):
+        image_src = source_root / "images" / split
+        label_src = source_root / "labels" / split
+        image_dst = output / "images" / split
+        label_dst = output / "labels" / split
+        image_dst.mkdir(parents=True, exist_ok=True)
+        label_dst.mkdir(parents=True, exist_ok=True)
+        files = sorted(image_src.glob("*.jpg"))
+        if not files:
+            raise ValueError(f"Open Images {split} split is empty: {image_src}")
+        boxes = 0
+        for src in files:
+            out_stem = f"O_{src.stem}"
+            shutil.copyfile(src, image_dst / f"{out_stem}.jpg")
+            text = (label_src / f"{src.stem}.txt").read_text(encoding="utf-8")
+            (label_dst / f"{out_stem}.txt").write_text(text, encoding="utf-8")
+            boxes += len(text.splitlines())
+        result[f"O_{split}"] = {"images": len(files), "boxes": boxes}
+    return result
+
+
+def prepare(part_a: Path, part_b: Path, output: Path, hollywood: Path | None = None,
+            openimages: Path | None = None):
     if not part_a.is_dir():
         raise FileNotFoundError(part_a)
     if not part_b.is_file():
@@ -86,6 +136,14 @@ def prepare(part_a: Path, part_b: Path, output: Path):
     output.mkdir(parents=True, exist_ok=True)
     counts = copy_part_a(part_a, output)
     counts.update(copy_part_b(part_b, output))
+    if hollywood is not None:
+        if not hollywood.is_dir():
+            raise FileNotFoundError(hollywood)
+        counts.update(copy_hollywood(hollywood, output))
+    if openimages is not None:
+        if not openimages.is_dir():
+            raise FileNotFoundError(openimages)
+        counts.update(copy_openimages(openimages, output))
     root = output.resolve().as_posix()
     yaml_path = output / "dataset.yaml"
     yaml_path.write_text(
@@ -93,10 +151,13 @@ def prepare(part_a: Path, part_b: Path, output: Path):
         encoding="utf-8",
     )
     (output / "provenance.txt").write_text(
-        "SCUT-HEAD Part A and Part B, official train/val splits only.\n"
+        "SCUT-HEAD A/B official train/val plus movie-disjoint Hollywood Heads and Open Images head train/val.\n"
         f"Part A archive SHA-256: {PART_A_SHA256}\n"
         f"Part B archive SHA-256: {PART_B_SHA256}\n"
-        "Official test splits from both parts are excluded. Academic research use only.\n",
+        f"Hollywood input: {hollywood.resolve() if hollywood else 'not included'}\n"
+        f"Open Images input: {openimages.resolve() if openimages else 'not included'}\n"
+        "All official/test partitions are excluded from the training YAML.\n"
+        "Academic/non-commercial use only where specified by dataset source.\n",
         encoding="utf-8",
     )
     return counts, yaml_path
@@ -106,9 +167,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--part-a", type=Path, default=Path(".codex-build/scut_head_yolo"))
     parser.add_argument("--part-b", type=Path, default=Path("data/raw/SCUT_HEAD_Part_B.zip"))
-    parser.add_argument("--output", type=Path, default=Path(".codex-build/scut_head_combined_v2"))
+    parser.add_argument("--hollywood", type=Path, default=Path(".codex-build/hollywood_heads_v1"))
+    parser.add_argument("--openimages", type=Path)
+    parser.add_argument("--output", type=Path, default=Path(".codex-build/scut_head_combined_v3"))
     args = parser.parse_args()
-    counts, yaml_path = prepare(args.part_a, args.part_b, args.output)
+    counts, yaml_path = prepare(args.part_a, args.part_b, args.output, args.hollywood, args.openimages)
     print(f"Prepared {counts}; dataset YAML: {yaml_path}")
 
 

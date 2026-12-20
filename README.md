@@ -7,6 +7,7 @@ Demo cục bộ để đếm vùng đầu trong luồng webcam/video bằng YOLO
 - Windows 11, Python 3.12 (môi trường hiện tại).
 - Cài dependency trong môi trường ảo: `python -m venv .venv`, sau đó kích hoạt môi trường và chạy `python -m pip install -r requirements_demo.txt`.
 - Script mặc định dùng `models/11n-head.pt`; nếu weights bị thiếu, script tải từ Hugging Face `wesjos/YOLO-head-detection`. Kiểm tra license và điều khoản weights trước khi phân phối.
+- `models/yolo26s.pt` là weights COCO-pretrained chính thức, class 0 là person nên chưa dùng làm detector đầu. Đang chuẩn bị fine-tune/đối chứng YOLO26s trên cùng split head với 11n; chưa đổi detector mặc định cho đến khi benchmark chứng minh tốt hơn. Nguồn và SHA-256 ở [docs/model_sources.md](docs/model_sources.md).
 
 ## Chạy
 
@@ -20,6 +21,20 @@ python demo_lop_hoc.py --source camera --max-frames 90       # webcam smoke/shor
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess original --frame-log outputs/original.csv
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess clahe --frame-log outputs/clahe.csv
 ```
+
+Lệnh train head detector có thể đổi initial weights bằng `--model` và dataset bằng `--data`. Ví dụ cho candidate YOLO26s sau khi dữ liệu gộp đã chuẩn bị:
+
+```powershell
+python training/train_head_detector.py --model models/yolo26s.pt --data .codex-build/scut_head_combined_v3/dataset.yaml --imgsz 960 --batch 2 --workers 4 --name yolo26s_heads_combined
+```
+
+After a candidate is selected using validation only, evaluate the held-out Hollywood movie groups with:
+
+```powershell
+python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/hollywood_heads_v1 --split test --model 11n-head.pt --confidence 0.10 --imgsz 960 --output outputs/hollywood_11n_test.csv
+```
+
+For a trained candidate, pass its checkpoint path (for example `runs/detect/.codex-build/training_runs/yolo26s_heads_combined/weights/best.pt`) to `--model`. Do not use the Hollywood test split for confidence or preprocessing selection.
 
 Chọn camera trong cửa sổ; `C` thử camera kế tiếp, `I`/nút NAP ANH chọn ảnh tĩnh, `Q` hoặc `Esc` kết thúc. `--confidence`, `--imgsz`, `--model`, `--output` và `--frame-log` cho phép đặt ngưỡng, kích thước inference, weights và nơi xuất CSV. Mặc định ghi thống kê phiên và log từng frame vào `outputs/`. `--max-frames N` tự dừng sau N frame nguồn, hữu ích cho smoke test webcam có giới hạn; `--headless` không mở cửa sổ và phù hợp với video file.
 

@@ -65,11 +65,19 @@ class PersonDetector:
     ):
         self.enable_roi_filter = enable_roi_filter
         self.enable_tiling = enable_tiling
-        if Path(model_name).name != model_name or not model_name.endswith(".pt"):
-            raise ValueError("--model chỉ nhận tên file .pt trong thư mục models/")
-        model_path = Path(__file__).resolve().parent / "models" / model_name
-        model_path.parent.mkdir(parents=True, exist_ok=True)
+        model_arg = Path(model_name).expanduser()
+        if model_arg.suffix.lower() != ".pt":
+            raise ValueError("--model cần trỏ tới file .pt")
+        default_model_dir = Path(__file__).resolve().parent / "models"
+        is_basename = model_arg.name == str(model_name)
+        if is_basename:
+            model_path = default_model_dir / model_arg
+            model_path.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            model_path = model_arg.resolve()
         if not model_path.is_file():
+            if not is_basename:
+                raise FileNotFoundError(f"Weights không tồn tại: {model_path}")
             print(f"Dang tai weights {model_name} tu Hugging Face...")
             from huggingface_hub import hf_hub_download
 

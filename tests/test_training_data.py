@@ -1,0 +1,87 @@
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from demo_lop_hoc import PersonDetector
+from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
+from training.prepare_openimages_head import convert_boxes, read_head_boxes
+
+
+class HollywoodHeadsPreparationTests(unittest.TestCase):
+    def test_annotation_parser_reads_multiple_boxes_and_frames(self):
+        text = """########## NEW FILE ##########
+file: keyframes/Movie_A-frame-1.png
+
+object: 1
+bbox: 10,20,30,40
+
+object: 2
+bbox: 50,60,20,10
+########## NEW FILE ##########
+file: keyframes/Movie_B-frame-2.png
+
+object: 3
+bbox: 1,2,3,4
+"""
+        parsed = parse_annotations(text)
+        self.assertEqual(parsed["keyframes/Movie_A-frame-1.png"], [(10.0, 20.0, 30.0, 40.0), (50.0, 60.0, 20.0, 10.0)])
+        self.assertEqual(parsed["keyframes/Movie_B-frame-2.png"], [(1.0, 2.0, 3.0, 4.0)])
+
+    def test_movie_groups_never_cross_splits(self):
+        samples = {
+            f"keyframes/Movie_{movie}-frame-{frame}.png": []
+            for movie, count in (("A", 5), ("B", 4), ("C", 3), ("D", 2), ("E", 1))
+            for frame in range(count)
+        }
+        split_by_file, _ = assign_movie_splits(samples)
+        movie_splits = {}
+        for filename, split in split_by_file.items():
+            movie = filename.split("/", 1)[1].rsplit("-frame-", 1)[0]
+            movie_splits.setdefault(movie, set()).add(split)
+        self.assertTrue(all(len(splits) == 1 for splits in movie_splits.values()))
+        self.assertEqual(set(split_by_file), set(samples))
+
+    def test_box_clipping_and_normalization(self):
+        labels = yolo_boxes([(-5, 10, 25, 20), (90, 90, 20, 20)], 100, 100)
+        self.assertEqual(labels, ["0 0.1000000 0.2000000 0.2000000 0.2000000", "0 0.9500000 0.9500000 0.1000000 0.1000000"])
+
+
+class OpenImagesPreparationTests(unittest.TestCase):
+    def test_reads_only_human_head_and_deduplicates_boxes(self):
+        fields = ["ImageID", "Source", "LabelName", "Confidence", "XMin", "XMax", "YMin", "YMax", "IsGroupOf"]
+        rows = [
+            ["a", "xclick", "/m/04hgtk", "1", "0.1", "0.3", "0.2", "0.4", "0"],
+            ["a", "xclick", "/m/04hgtk", "1", "0.1", "0.3", "0.2", "0.4", "0"],
+            ["a", "xclick", "/m/04bcr3", "1", "0.1", "0.3", "0.2", "0.4", "0"],
+            ["b", "xclick", "/m/04hgtk", "1", "0.1", "0.3", "0.2", "0.4", "1"],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "annotations.csv"
+            with path.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(fields)
+                writer.writerows(rows)
+            boxes, total = read_head_boxes(path, limit=0, seed=1)
+        self.assertEqual(total, 1)
+        self.assertEqual(boxes, {"a": [(0.1, 0.2, 0.3, 0.4)]})
+
+    def test_normalized_openimages_box_conversion(self):
+        self.assertEqual(convert_boxes([(0.1, 0.2, 0.3, 0.6)]), ["0 0.2000000 0.4000000 0.2000000 0.4000000"])
+
+
+class DetectorCheckpointPathTests(unittest.TestCase):
+    def test_detector_accepts_an_existing_explicit_checkpoint_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "best.pt"
+            checkpoint.write_bytes(b"test checkpoint placeholder")
+            with patch("demo_lop_hoc.YOLO") as yolo:
+                yolo.return_value.names = {0: "head"}
+                detector = PersonDetector(str(checkpoint))
+            yolo.assert_called_once_with(str(checkpoint.resolve()))
+            self.assertIs(detector.detector, yolo.return_value)
+
+
+if __name__ == "__main__":
+    unittest.main()
