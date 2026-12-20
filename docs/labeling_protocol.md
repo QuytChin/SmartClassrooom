@@ -13,6 +13,8 @@ Tài liệu này mô tả cách tạo ground truth cho video mục tiêu nếu c
 
 Ground truth là số vùng đầu người nhìn thấy trong ROI của camera, vì model chính là head detector. Không dùng số ghế, số thân người hoặc detector dự đoán để tạo nhãn.
 
+Với `--region`, lấy tâm hình chữ nhật bao phần đầu nhìn thấy để quyết định. Tính tâm trên biên trái hoặc trên, loại tâm trên biên phải hoặc dưới. Ghi cùng vùng trong mọi lần gán và chạy detector. Log cũ thiếu cột region được hiểu là toàn ảnh.
+
 1. Một đầu được tính khi có vùng đầu của người phân biệt được trong frame; đầu bị che một phần vẫn tính nếu người gán nhãn nhận ra một đầu riêng.
 2. Bỏ qua ảnh người trên màn hình/poster, hình phản chiếu và vật thể không phải người.
 3. Không đếm một đầu hai lần khi có vật che hoặc box chồng lấn. Đầu hoàn toàn ngoài ROI không tính.

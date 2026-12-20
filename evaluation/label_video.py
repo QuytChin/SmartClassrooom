@@ -2,9 +2,15 @@
 import argparse
 import csv
 import math
+import sys
 from pathlib import Path
 
 import cv2
+
+if __package__:
+    from .region import add_region
+else:
+    from region import add_region
 
 
 def annotate(image, frame):
@@ -46,7 +52,7 @@ def label(args, ask=annotate):
             writer = csv.writer(stream)
             writer.writerow(["session_id", "split", "frame", "timestamp_seconds", "count_gt",
                              "ambiguous", "min_count", "max_count", "lighting", "distance",
-                             "occlusion", "posture"])
+                             "occlusion", "posture", "region"])
             index = second = 0
             while True:
                 ok, image = cap.read()
@@ -57,6 +63,7 @@ def label(args, ask=annotate):
                 index += 1
                 if index != 1 + round(second * fps):
                     continue
+                args.region.draw(image)
                 values = ask(image, index)
                 if values is None:
                     return second
@@ -64,7 +71,7 @@ def label(args, ask=annotate):
                 writer.writerow([args.session, args.split, index, round((index-1)/fps, 3),
                                  "" if uncertain else values[0], str(uncertain).lower(),
                                  values[0], values[-1], args.lighting, args.distance,
-                                 args.occlusion, args.posture])
+                                 args.occlusion, args.posture, str(args.region)])
                 stream.flush()
                 second += 1
     finally:
@@ -73,6 +80,9 @@ def label(args, ask=annotate):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
     parser.add_argument("output", type=Path)
@@ -82,6 +92,7 @@ def main():
     parser.add_argument("--distance", type=float, help="Khoảng cách theo mét")
     parser.add_argument("--occlusion", choices=["it", "vua", "nhieu"])
     parser.add_argument("--posture", choices=["ngoi", "dung", "hon_hop"])
+    add_region(parser)
     args = parser.parse_args()
     if args.distance is not None and (not math.isfinite(args.distance) or args.distance <= 0):
         parser.error("Khoảng cách phải dương.")

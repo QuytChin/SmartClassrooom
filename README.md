@@ -38,6 +38,10 @@ Mỗi clip có FPS cố định dùng một CSV mới. Gán nhãn trước khi x
 
 Báo cáo loại mẫu mơ hồ, tách nhóm điều kiện và dùng thứ tự log trên dòng lệnh để đánh số lượt. Chạy thêm với `--smoothed --markdown outputs/smoothed.md` để so số ước lượng. Giữ cùng clip, model và cấu hình khi so tiền xử lý. Các log cần cùng frame và timestamp. Dùng đúng một log original để có chênh lệch tổng. Kiểm tra tên clip trước khi chạy vì hai video có thể có cùng lịch frame.
 
+## Vùng quan sát
+
+Thêm `--region "0.1,0,0.9,1"` vào cả lệnh chạy camera/video và lệnh gán nhãn để bỏ 10% chiều rộng ở mỗi bên. Bốn số lần lượt là trái, trên, phải, dưới theo tỷ lệ từ góc trên trái ảnh gốc. Mặc định dùng toàn ảnh. Chọn vùng hẹp sẽ tắt lật webcam và vẽ viền vàng. Mô hình vẫn xử lý toàn ảnh. Chỉ đầu có tâm trong vùng mới được đưa vào số đếm, tracking và phân nhóm hướng. Tùy chọn này độc lập với bộ lọc hình thái `--no-roi-filter`.
+
 ## Ổn định số đếm
 
 Mặc định `--smoothing tracked --median-window 7` lấy trung vị số đầu đã xác nhận và đặt lại khi số đó về 0. Dùng `--smoothing median` để lọc trực tiếp số phát hiện, kể cả các frame bằng 0. Cửa sổ nhận 1, 3, 5 hoặc 7 frame. Khi chạy video, tracker dùng thời gian theo FPS nguồn. Xem [độ trễ mô phỏng và cách đối chiếu](results/temporal_response.md).

@@ -22,7 +22,7 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
     for rows in (truth_rows, prediction_rows):
         if len({int(row["frame"]) for row in rows}) != len(rows):
             raise ValueError("Frame trùng trong cùng một file.")
-        for key in ("session_id", "split", "source", "preprocess"):
+        for key in ("session_id", "split", "source", "preprocess", "region"):
             if len({r.get(key) for r in rows}) > 1:
                 raise ValueError(f"Không trộn nhiều {key} trong cùng một file.")
     labels = {}
@@ -41,6 +41,9 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
     if not frames:
         raise ValueError("Không có frame trùng giữa nhãn và log dự đoán.")
     for i in frames:
+        full = "0.0,0.0,1.0,1.0"
+        if labels[i].get("region", full) != prediction_rows_by_frame[i].get("region", full):
+            raise ValueError(f"Vùng đếm của nhãn và dự đoán khác nhau ở frame {i}.")
         a = labels[i].get("timestamp_seconds")
         b = prediction_rows_by_frame[i].get("timestamp_seconds")
         if a and b and abs(float(a) - float(b)) > .002:
@@ -72,6 +75,7 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
         for name, ids in groups.items():
             result["conditions"][f"{key}={name}"] = summarize(ids, [prediction_rows_by_frame[i] for i in ids])
     result.update({
+        "region": labels[frames[0]].get("region", full),
         "excluded_ambiguous": len(truth_rows) - len(truth),
         "prediction_column": prediction_key,
         "unmatched_ground_truth_frames": len(truth.keys() - predictions.keys()),
@@ -94,7 +98,7 @@ def markdown(runs):
                 cells.append("—" if metrics.get(key) is None else f"{metrics[key]:.3f}")
             lines.append("| " + " | ".join(cells) + " |")
     first = next(iter(runs.values()))
-    lines.extend(["", f"Cột dự đoán dùng để chấm là `{first['prediction_column']}`. "
+    lines.extend(["", f"Vùng đếm `{first['region']}`. Cột dự đoán dùng để chấm là `{first['prediction_column']}`. "
                   f"Loại {first['excluded_ambiguous']} mẫu mơ hồ. "
                   f"Có {first['unmatched_ground_truth_frames']} nhãn rõ thiếu dự đoán.",
                   "", "ΔMAE dương nghĩa là giảm lỗi. ΔFPS dương nghĩa là nhanh hơn. "

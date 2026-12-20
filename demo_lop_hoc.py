@@ -14,6 +14,7 @@ hiệu chuẩn nên được trình bày là chưa xác định.
 import argparse
 from contextlib import nullcontext
 import orientation
+from evaluation.region import Region, add_region
 import csv
 import math
 import os
@@ -733,11 +734,14 @@ def parse_args():
     parser.add_argument("--board-profile", help="JSON hiệu chuẩn từ orientation.py, tự bật --pose")
     parser.add_argument("--smoothing", choices=("tracked", "median"), default="tracked")
     parser.add_argument("--median-window", type=int, choices=(1, 3, 5, 7), default=COUNT_MEDIAN_WINDOW)
+    add_region(parser)
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
+    if args.region != Region():
+        args.no_mirror = True
     profile = None
     if args.board_profile:
         try:
@@ -831,6 +835,7 @@ def main():
             "board_count", "other_count", "unknown_count", "unknown_rate",
             "pose_status", "pose_ms", "usable_faces", "matched_faces",
             "smoothing", "median_window", "confirmed_count",
+            "region",
         ],
     )
     frame_writer.writeheader()
@@ -899,6 +904,7 @@ def main():
                         preprocess=args.preprocess,
                         imgsz=args.imgsz,
                     )
+                    person_detections = args.region.select(person_detections, width, height)
                     inference_ms = (time.perf_counter() - inference_started) * 1000
                     pose_start = time.perf_counter()
                     faces = detect_faces(rgb) if detect_faces else []
@@ -936,6 +942,7 @@ def main():
                         "smoothing": args.smoothing,
                         "median_window": args.median_window,
                         "confirmed_count": len(confirmed_people),
+                        "region": str(args.region),
                         "pose_status": pose_status,
                         "pose_ms": round(pose_ms, 3) if detect_faces else "",
                         "usable_faces": len(faces) if detect_faces else "",
@@ -965,7 +972,8 @@ def main():
                             break
                         continue
 
-                    for face_box, _ in faces:
+                    args.region.draw(frame)
+                    for face_box, _ in args.region.select(faces, width, height):
                         left, top, right, bottom = map(int, face_box)
                         cv2.rectangle(frame, (left, top), (right, bottom), (255, 190, 60), 1)
                     for person in (confirmed_people if args.smoothing == "tracked" else visible_people):

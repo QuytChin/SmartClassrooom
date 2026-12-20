@@ -3,9 +3,24 @@ import unittest
 from pathlib import Path
 
 from evaluation.evaluate_counts import evaluate, markdown
+from evaluation.region import Region
 
 
 class LabelTests(unittest.TestCase):
+    def test_region_edges_and_mismatched_labels(self):
+        region = Region.parse("0.25,0,0.75,1")
+        boxes = [((x-5, 0, x+5, 10), .8) for x in (24, 25, 74, 75)]
+        self.assertEqual(region.select(boxes, 100, 50), boxes[1:3])
+        with tempfile.TemporaryDirectory() as tmp:
+            truth = Path(tmp) / "labels.csv"
+            pred = Path(tmp) / "pred.csv"
+            truth.write_text("frame,count_gt\n1,2\n")
+            pred.write_text(f'frame,detected_count,region\n1,2,"{region}"\n')
+            with self.assertRaises(ValueError):
+                evaluate(truth, pred)
+            truth.write_text(f'frame,count_gt,region\n1,2,"{region}"\n')
+            self.assertEqual(evaluate(truth, pred)["mae"], 0)
+
     def test_uncertain_and_conditions(self):
         with tempfile.TemporaryDirectory() as tmp:
             truth = Path(tmp) / "gt.csv"
