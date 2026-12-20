@@ -1,0 +1,49 @@
+"""Fine-tune a head detector on the local SCUT Part A academic dataset."""
+import argparse
+from pathlib import Path
+
+import torch
+from ultralytics import YOLO
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=Path(".codex-build/scut_head_yolo/dataset.yaml"))
+    parser.add_argument("--model", type=Path, default=Path("models/11n-head.pt"))
+    parser.add_argument("--epochs", type=int, default=80)
+    parser.add_argument("--imgsz", type=int, default=960)
+    parser.add_argument("--batch", type=int, default=2)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--name", default="scut_11n_960")
+    args = parser.parse_args()
+    if not args.data.is_file() or not args.model.is_file():
+        parser.error("Thiếu dataset YAML hoặc weights khởi tạo.")
+    if args.epochs < 1 or args.imgsz < 320 or args.batch < 1 or args.workers < 0:
+        parser.error("epochs/batch phải dương; imgsz cần >=320; workers không âm.")
+
+    torch.set_num_threads(min(12, torch.get_num_threads()))
+    model = YOLO(str(args.model))
+    model.train(
+        data=str(args.data.resolve()),
+        epochs=args.epochs,
+        imgsz=args.imgsz,
+        batch=args.batch,
+        device="cpu",
+        workers=args.workers,
+        patience=15,
+        seed=args.seed,
+        deterministic=True,
+        close_mosaic=10,
+        cache=False,
+        project=str(Path(".codex-build/training_runs").resolve()),
+        name=args.name,
+        exist_ok=False,
+        plots=True,
+        save=True,
+        val=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

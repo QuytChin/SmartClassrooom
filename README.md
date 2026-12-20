@@ -91,3 +91,13 @@ Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một ngườ
 - Không suy luận sự tập trung, cảm xúc, ý định hoặc danh tính.
 
 Tiến độ và blocker được ghi trong [docs/project_status.md](docs/project_status.md). Quy trình đánh giá xem [docs/evaluation_protocol.md](docs/evaluation_protocol.md) và [docs/labeling_protocol.md](docs/labeling_protocol.md).
+
+## SMART ROOM: check-in điện thoại và camera lớp
+
+SMART ROOM có hai luồng: sinh viên đăng ký khuôn mặt/check-in trên điện thoại; camera lớp đếm đầu, nhận diện tên từ hồ sơ đã duyệt trong database local và quan sát hướng đầu. Điện thoại có thể làm camera lớp qua Camo.
+
+Chạy ba terminal theo [hướng dẫn SMART ROOM](CAMERA_CLASSROOM_GUIDE.md): server, Cloudflare Tunnel cho điện thoại, rồi camera lớp. Dashboard: `http://localhost:8080/dashboard`. Giữ server, tunnel, Camo Studio và camera mở trong lúc thử. Camera mặc định chỉ quan sát; check-in chính thức qua điện thoại. Camera không kết luận mức tập trung từ hướng đầu.
+
+Server in admin token và camera token khi khởi động nếu chưa đặt biến môi trường. Không chia sẻ hoặc commit token. Nhận diện danh tính chỉ dùng hồ sơ đã đăng ký/được duyệt trong database; không dùng mặt tải từ Internet. Có thể đặt `SMART_ROOM_HEAD_MODEL` để dùng checkpoint detector đã train trên máy.
+
+Chi tiết tích hợp, kiểm thử và trạng thái fine-tune detector: [results/smart_room_integration.md](results/smart_room_integration.md).
