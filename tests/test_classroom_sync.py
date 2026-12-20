@@ -41,7 +41,7 @@ class CameraContractTests(unittest.TestCase):
             session_id=3, event_type="TURN", student_id="S1", duration_sec=4)
         self.ns["push_camera_event"](payload)
         self.db.log_behavior_event.assert_called_once()
-        self.db.record_inattentive.assert_called_once_with(3, "S1", add_event=True, add_seconds=4)
+        self.db.record_inattentive.assert_not_called()
 
     def test_old_observation_does_not_change_dashboard(self):
         payload = self.ns["CameraObservationPayload"](session_id=2, observed_count=9)
@@ -50,9 +50,24 @@ class CameraContractTests(unittest.TestCase):
         self.assertEqual(self.ns["classroom_observation"], {})
 
     def test_observation_uses_current_session(self):
-        payload = self.ns["CameraObservationPayload"](session_id=3, observed_count=2)
+        payload = self.ns["CameraObservationPayload"](
+            session_id=3, observed_count=2, person_count=4,
+            head_confidence=0.15, person_confidence=0.20,
+            detection_fps=8.5, processing_fps=12.0,
+            cpu_usage_percent=31.2, ram_usage_percent=58.4,
+            app_memory_mb=734.0, model_name="yolo26n-head-person.pt",
+            input_resolution="1280x720", camera_index=0,
+        )
         self.ns["push_camera_observation"](payload)
-        self.assertEqual(self.ns["classroom_observation"]["observed_count"], 2)
+        observation = self.ns["classroom_observation"]
+        self.assertEqual(observation["observed_count"], 2)
+        self.assertEqual(observation["person_count"], 4)
+        self.assertEqual(observation["head_confidence"], 0.15)
+        self.assertEqual(observation["person_confidence"], 0.2)
+        self.assertEqual(observation["detection_fps"], 8.5)
+        self.assertEqual(observation["processing_fps"], 12.0)
+        self.assertEqual(observation["model_name"], "yolo26n-head-person.pt")
+        self.assertEqual(observation["input_resolution"], "1280x720")
 
     def test_client_snapshot_and_latest_observation_are_isolated(self):
         client = ClassroomSync("http://localhost:8080/")

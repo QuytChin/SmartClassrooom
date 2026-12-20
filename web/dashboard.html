@@ -56,8 +56,8 @@
 
   <div class="kpis">
     <div class="kpi"><div class="kpi-label">Đã Check-in (1:1)</div><div class="kpi-val" id="kpiChecked">0/0</div></div>
-    <div class="kpi"><div class="kpi-label">Đầu / Người (Camera lớp)</div><div class="kpi-val" id="kpiObserved">0 / 0</div></div>
-    <div class="kpi"><div class="kpi-label">Tập trung / Lệch-cúi</div><div class="kpi-val" id="kpiPose">0 / 0</div></div>
+    <div class="kpi"><div class="kpi-label">Head Count</div><div class="kpi-val" id="kpiHead">0</div></div>
+    <div class="kpi"><div class="kpi-label">Person Count</div><div class="kpi-val" id="kpiPerson">0</div></div>
     <div class="kpi"><div class="kpi-label">Trạng thái Camera lớp</div><div class="kpi-val" id="kpiCam" style="font-size:15px;margin-top:10px;">Offline</div></div>
   </div>
 
@@ -80,13 +80,21 @@
         <h3>Yêu cầu xác nhận thủ công</h3>
         <div id="manualList" class="muted">Không có yêu cầu nào.</div>
       </div>
+
+      <div class="card">
+        <h3>Thông số camera lớp</h3>
+        <div id="cameraModelInfo" class="muted">Chưa nhận dữ liệu camera.</div>
+        <div id="cameraPerformanceInfo" class="muted"></div>
+        <div id="cameraResourceInfo" class="muted"></div>
+        <p class="muted">Hướng đầu chỉ là quan sát hình ảnh; cúi đầu có thể là ghi bài và không tự kết luận mức độ tập trung.</p>
+      </div>
     </div>
 
     <div>
       <div class="card">
         <h3>Danh sách điểm danh chính thức</h3>
         <table>
-          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Giờ</th><th>Trạng thái</th><th>Nguồn</th><th>Mất tập trung</th></tr></thead>
+          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Giờ</th><th>Trạng thái</th><th>Nguồn</th></tr></thead>
           <tbody id="attBody"></tbody>
         </table>
       </div>
@@ -162,11 +170,20 @@
         document.getElementById("sessionInfo").textContent =
           `Phiên #${d.session.id} | Lớp: ${d.session.class_name} | Bắt đầu: ${d.session.started_at}`;
         document.getElementById("kpiChecked").textContent = `${d.checked_in_count}/${d.total_registered}`;
-        document.getElementById("kpiObserved").textContent = `${d.classroom.observed_count} / ${d.classroom.person_count ?? 0}`;
-        document.getElementById("kpiPose").textContent = `${d.classroom.facing} / ${d.classroom.distracted}`;
+        document.getElementById("kpiHead").textContent = d.classroom.observed_count;
+        document.getElementById("kpiPerson").textContent = d.classroom.person_count ?? 0;
         document.getElementById("kpiCam").innerHTML = d.classroom.camera_online
           ? `<span class="badge badge-ok">Online (${d.classroom.fps} FPS)</span>`
           : `<span class="badge badge-warn">Chưa bật smart_room.py</span>`;
+        document.getElementById("cameraModelInfo").textContent = d.classroom.camera_online
+          ? `Model: ${d.classroom.model_name || "chưa rõ"} | Input: ${d.classroom.input_resolution || "chưa rõ"} | Camera: ${d.classroom.camera_index ?? "chưa rõ"}`
+          : "Chưa nhận dữ liệu camera.";
+        document.getElementById("cameraPerformanceInfo").textContent = d.classroom.camera_online
+          ? `Ngưỡng confidence Head/Person: ${Number(d.classroom.head_confidence).toFixed(2)} / ${Number(d.classroom.person_confidence).toFixed(2)} | Detection FPS: ${Number(d.classroom.detection_fps).toFixed(1)} | Processing FPS: ${Number(d.classroom.processing_fps).toFixed(1)}`
+          : "";
+        document.getElementById("cameraResourceInfo").textContent = d.classroom.camera_online
+          ? `CPU hệ thống: ${Number(d.classroom.cpu_usage_percent).toFixed(1)}% | RAM hệ thống: ${Number(d.classroom.ram_usage_percent).toFixed(1)}% | SMART ROOM RAM: ${Number(d.classroom.app_memory_mb).toFixed(0)} MB`
+          : "";
         document.getElementById("checkinLink").textContent = d.checkin_url;
         document.getElementById("localhostWarn").style.display = d.qr_is_localhost ? "block" : "none";
 
@@ -183,7 +200,7 @@
         // Bảng điểm danh
         const attBody = document.getElementById("attBody");
         attBody.innerHTML = !d.attendance.length
-          ? `<tr><td colspan="6" class="muted">Chưa có sinh viên check-in.</td></tr>`
+          ? `<tr><td colspan="5" class="muted">Chưa có sinh viên check-in.</td></tr>`
           : d.attendance.map((r) => `
             <tr>
               <td>${esc(r.student_id)}</td>
@@ -191,7 +208,6 @@
               <td>${esc((r.checked_in_at || "").slice(11))}</td>
               <td><span class="badge badge-ok">${esc(r.status)}</span></td>
               <td>${esc(r.source || "mobile_1to1")}</td>
-              <td>${r.inattentive_events} lần (${r.inattentive_seconds.toFixed(0)}s)</td>
             </tr>`).join("");
 
         // Bảng hồ sơ sinh viên + duyệt

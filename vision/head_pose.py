@@ -1,5 +1,5 @@
-"""Module ước lượng hướng đầu (MediaPipe FaceLandmarker + solvePnP chuẩn hóa góc)
-và giám sát mức độ tập trung (AttentionMonitor) ghép 1-1 theo từng sinh viên.
+"""Estimate head orientation (MediaPipe FaceLandmarker + normalized solvePnP angles)
+and track orientation observations independently for each visible track.
 """
 
 import math
@@ -175,9 +175,9 @@ def match_poses_one_to_one(tracks: List[dict], pose_faces: List[dict]) -> Dict[i
 
 
 class AttentionMonitor:
-    """Theo dõi hướng đầu và phân loại tập trung độc lập 3 trạng thái:
+    """Theo dõi hướng đầu với ba trạng thái quan sát:
     - 'facing': Đang hướng bảng / camera
-    - 'distracted': Đang quay ngang / cúi đầu / ngẩng cao
+    - 'distracted': Đầu quay ngang / cúi xuống / ngẩng lên
     - 'unknown': Không thấy mặt rõ (không cộng nhầm vào hướng bảng — sửa SR-04)
     """
 
@@ -261,8 +261,8 @@ class AttentionMonitor:
                     state["event_counted"] = False
                 duration = now - state["bad_since"]
                 if duration >= INATTENTIVE_AFTER_SECONDS:
-                    alert_level = "inattentive"
-                    alert_text = f"LECH HUONG KEO DAI: {reason}"
+                    alert_level = "prolonged_direction"
+                    alert_text = f"HUONG DAU LECH LAU: {reason}"
                     summary["alerts"] += 1
                     delta_inattentive = dt
                     if not state["event_counted"]:
@@ -270,7 +270,7 @@ class AttentionMonitor:
                         state["event_counted"] = True
                 elif duration >= WARNING_AFTER_SECONDS:
                     alert_level = "warning"
-                    alert_text = f"NHAC NHO: {reason}"
+                    alert_text = f"HUONG DAU LECH: {reason}"
                     summary["alerts"] += 1
                 else:
                     alert_text = reason

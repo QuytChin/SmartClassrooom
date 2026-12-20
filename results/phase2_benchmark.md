@@ -41,7 +41,7 @@ An FP32 OpenVINO export of the baseline loaded successfully with class names `{0
 
 ## Verification and limits
 
-- Full test command: `\.venv\Scripts\python.exe -m unittest discover -s tests -q` — 71 tests passed after adding label-rounding and count-metric coverage.
+- Full test command: `\.venv\Scripts\python.exe -m unittest discover -s tests -q` — 72 tests passed after adding label-rounding, count-metric, OpenVINO-path and camera-telemetry coverage.
 - `py_compile` passed for the detector, evaluation and data preparation scripts; `git diff --check` passed.
 - No project classroom video with ground truth was available. These results do not verify classroom camera performance, tracking accuracy over long occlusions, or counts for a real class of 50 students.
 - The public test is small and selected for exact person counts 4/5. It is useful for a controlled A/B check, not a population-level accuracy claim.

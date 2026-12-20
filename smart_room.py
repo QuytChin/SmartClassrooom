@@ -1,7 +1,7 @@
 """SMART ROOM — Hệ thống phòng học thông minh:
 - Nhận diện đa khuôn mặt thời gian thực (YuNet + Affine Alignment + SFace 128D)
 - Đồng bộ điểm danh điện thoại và buổi học từ server.py
-- Giám sát mức độ tập trung theo hướng đầu từng sinh viên (MediaPipe + solvePnP)
+- Quan sát hướng đầu từng track (MediaPipe + solvePnP), không kết luận mức độ tập trung
 - Trực quan hóa pipeline Xử lý ảnh số Chương 5 (phím D)
 
 Chạy: .venv\\Scripts\\python.exe smart_room.py
@@ -26,6 +26,7 @@ from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
+import psutil
 from ultralytics import YOLO
 
 from config import (
@@ -347,7 +348,7 @@ def scan_static_image(
     draw_text(canvas, f"Tong khuon mat: {len(detections)} | Nhan dien duoc: {recognized_count}", (24, 68), scale=0.55)
     draw_text(
         canvas,
-        f"Huong bang: {summary['facing']} | Lech/cui: {summary['distracted']} | Chua ro: {summary['unknown']}",
+        f"Huong gan camera: {summary['facing']} | Lech huong dau: {summary['distracted']} | Chua ro: {summary['unknown']}",
         (24, 96),
         (140, 240, 180),
         0.52,
@@ -463,10 +464,12 @@ def main() -> None:
         cv2.setMouseCallback(WINDOW_NAME, mouse_callback)
 
         fps_smooth = 0.0
+        detection_fps_smooth = 0.0
         prev_loop_t = time.monotonic()
         last_server_sync_t = 0.0
         last_gallery_sync_t = 0.0
         last_head_detection_t = float("-inf")
+        last_yolo_detection_t = None
 
         while True:
             preview_source = None
@@ -520,6 +523,15 @@ def main() -> None:
                 ]
                 if yolo_cam_head is not None and now - last_head_detection_t >= CAMERA_HEAD_INTERVAL_SECONDS:
                     cached_yolo_heads, cached_yolo_people = _detect_yolo_classes(yolo_cam_head, scan_frame)
+                    detection_finished_t = time.monotonic()
+                    if last_yolo_detection_t is not None:
+                        detection_dt = max(detection_finished_t - last_yolo_detection_t, 1e-4)
+                        detection_fps_smooth = (
+                            0.85 * detection_fps_smooth + 0.15 * (1.0 / detection_dt)
+                            if detection_fps_smooth > 0
+                            else 1.0 / detection_dt
+                        )
+                    last_yolo_detection_t = detection_finished_t
                     last_head_detection_t = now
                 detections = _fuse_faces_and_heads(face_detections, cached_yolo_heads)
 
@@ -613,7 +625,7 @@ def main() -> None:
                             0.46,
                         )
 
-                # 6. Nhận diện khuôn mặt + Điểm danh tự động + Ghi nhận mất tập trung
+                # 6. Nhận diện khuôn mặt, check-in và ghi nhận hướng đầu quan sát được
                 for tr in active_tracks:
                     ref = tr["ref"]
                     needs_recog = (
@@ -672,11 +684,11 @@ def main() -> None:
                             "session_id": session_id,
                             "student_id": sid_known if can_trust_id else None,
                             "track_id": tr["id"],
-                            "event_type": f"LECH HUONG KEO DAI: {att_info.get('reason') or 'CHUA RO'}",
+                            "event_type": f"HUONG DAU LECH LAU: {att_info.get('reason') or 'CHUA RO'}",
                             "duration_sec": INATTENTIVE_AFTER_SECONDS,
                         })
 
-                    # Vẽ bounding box + Danh tính + Trạng thái tập trung / Cảnh báo giả mạo
+                    # Vẽ bounding box, danh tính, hướng đầu quan sát và trạng thái liveness
                     x1, y1, x2, y2 = (int(v) for v in tr["box"])
                     alert_level = att_info.get("alert_level")
                     att_status_type = att_info.get("status", "unknown")
@@ -685,8 +697,8 @@ def main() -> None:
                         box_color = (0, 0, 255)    # Đỏ đậm: Giả mạo màn hình ĐT / ảnh tĩnh
                     elif not tr["detected"]:
                         box_color = (0, 195, 255)  # Vàng: ước lượng tạm khi miss ngắn
-                    elif alert_level == "inattentive":
-                        box_color = (0, 60, 255)   # Đỏ cam: Mất tập trung >= 4s
+                    elif alert_level == "prolonged_direction":
+                        box_color = (0, 60, 255)   # Đỏ cam: hướng đầu lệch kéo dài
                     elif alert_level == "warning" or att_status_type == "distracted":
                         box_color = (0, 150, 255)  # Cam: Nhắc nhở / lệch hướng
                     elif sid_known is not None and can_trust_id:
@@ -746,12 +758,23 @@ def main() -> None:
                         and liveness_map.get(t["id"], {}).get("can_trust_identity", False)
                     ]
                     unknown_cnt = len(active_tracks) - len(obs_students)
+                    ram = psutil.virtual_memory()
                     sync.observe(
                         {
                             "session_id": session_id,
                             "fps": fps_smooth,
+                            "processing_fps": fps_smooth,
+                            "detection_fps": detection_fps_smooth,
                             "observed_count": head_count,
                             "person_count": person_count,
+                            "head_confidence": YOLO_HEAD_CONF_THRESHOLD,
+                            "person_confidence": YOLO_HEAD_CONF_THRESHOLD,
+                            "cpu_usage_percent": psutil.cpu_percent(interval=None),
+                            "ram_usage_percent": ram.percent,
+                            "app_memory_mb": psutil.Process().memory_info().rss / (1024 * 1024),
+                            "model_name": YOLO_HEAD_CAMERA_MODEL_PATH.name,
+                            "input_resolution": f"{scan_frame.shape[1]}x{scan_frame.shape[0]}",
+                            "camera_index": camera_index,
                             "unknown_count": unknown_cnt,
                             "facing": att_summary["facing"],
                             "distracted": att_summary["distracted"],
@@ -784,7 +807,7 @@ def main() -> None:
                 )
                 draw_text(
                     frame,
-                    f"Huong camera: {att_summary['facing']} | Lech/cui: {att_summary['distracted']} | Chua ro: {att_summary['unknown']}",
+                    f"Huong gan camera: {att_summary['facing']} | Lech huong: {att_summary['distracted']} | Chua ro: {att_summary['unknown']}",
                     (24, 96),
                     (240, 220, 130),
                     0.52,
@@ -820,12 +843,11 @@ def main() -> None:
                     else:
                         for i, (sid, info) in enumerate(list(checked_in_students.items())[:8]):
                             y_row = 62 + i * 24
-                            warn_txt = f" [!{info['inattentive_events']}]" if info["inattentive_events"] > 0 else ""
                             draw_text(
                                 frame,
-                                f"{sid} {info['full_name'][:14]} {info['time']}{warn_txt}",
+                                f"{sid} {info['full_name'][:14]} {info['time']}",
                                 (panel_x1 + 10, y_row),
-                                (120, 240, 170) if info["inattentive_events"] == 0 else (0, 165, 255),
+                                (120, 240, 170),
                                 0.44,
                             )
 

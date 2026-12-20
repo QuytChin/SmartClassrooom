@@ -107,6 +107,16 @@ classroom_observation = {
     "fps": 0.0,
     "observed_count": 0,
     "person_count": 0,
+    "head_confidence": 0.0,
+    "person_confidence": 0.0,
+    "detection_fps": 0.0,
+    "processing_fps": 0.0,
+    "cpu_usage_percent": 0.0,
+    "ram_usage_percent": 0.0,
+    "app_memory_mb": 0.0,
+    "model_name": "",
+    "input_resolution": "",
+    "camera_index": None,
     "unknown_count": 0,
     "facing": 0,
     "distracted": 0,
@@ -243,6 +253,16 @@ class NewSessionPayload(BaseModel):
 class CameraObservationPayload(BaseModel):
     session_id: int
     fps: float = Field(default=0.0, ge=0.0, le=120.0)
+    processing_fps: float = Field(default=0.0, ge=0.0, le=120.0)
+    detection_fps: float = Field(default=0.0, ge=0.0, le=120.0)
+    head_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    person_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    cpu_usage_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    ram_usage_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    app_memory_mb: float = Field(default=0.0, ge=0.0, le=65536.0)
+    model_name: str = Field(default="", max_length=120)
+    input_resolution: str = Field(default="", max_length=24)
+    camera_index: Optional[int] = Field(default=None, ge=0, le=100)
     observed_count: int = Field(default=0, ge=0, le=1000)
     person_count: int = Field(default=0, ge=0, le=1000)
     unknown_count: int = Field(default=0, ge=0, le=1000)
@@ -741,6 +761,16 @@ def push_camera_observation(payload: CameraObservationPayload):
                 "updated_at": time.time(),
                 "camera_online": True,
                 "fps": round(payload.fps, 1),
+                "processing_fps": round(payload.processing_fps or payload.fps, 1),
+                "detection_fps": round(payload.detection_fps, 1),
+                "head_confidence": round(payload.head_confidence, 3),
+                "person_confidence": round(payload.person_confidence, 3),
+                "cpu_usage_percent": round(payload.cpu_usage_percent, 1),
+                "ram_usage_percent": round(payload.ram_usage_percent, 1),
+                "app_memory_mb": round(payload.app_memory_mb, 1),
+                "model_name": payload.model_name,
+                "input_resolution": payload.input_resolution,
+                "camera_index": payload.camera_index,
                 "observed_count": payload.observed_count,
                 "person_count": payload.person_count,
                 "unknown_count": payload.unknown_count,
@@ -766,8 +796,6 @@ def push_camera_event(payload: CameraEventPayload):
             student_id=payload.student_id,
             track_id=payload.track_id,
         )
-        if payload.student_id and db.has_checked_in(session_id, payload.student_id):
-            db.record_inattentive(session_id, payload.student_id, add_event=True, add_seconds=payload.duration_sec)
     return {"ok": True}
 
 
