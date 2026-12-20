@@ -1,4 +1,4 @@
 # Core demo dependencies; Python 3.12 tested.
-opencv-contrib-python>=4.10,<5
+opencv-python>=4.10,<6
 ultralytics>=8.3,<9
 huggingface-hub>=0.25,<1

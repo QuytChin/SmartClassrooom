@@ -5,6 +5,30 @@ from pathlib import Path
 
 from demo_lop_hoc import PersonDetector, TemporalCountFilter
 from evaluation.evaluate_counts import evaluate
+from evaluation.evaluate_scut_head import BoxMetrics
+
+
+class BoxMetricTests(unittest.TestCase):
+    def test_duplicate_and_unmatched_image(self):
+        metrics = BoxMetrics()
+        box = (0, 0, 10, 10)
+        metrics.add([box], [(box, .6), (box, .8)])
+        metrics.add([], [(box, .9)])
+        result = metrics.summary()
+        self.assertEqual(result["fp50"], 2)
+        self.assertEqual(result["recall50"], 1)
+        self.assertEqual(result["map50_95"], .5)
+
+    def test_iou_boundary_and_no_predictions(self):
+        metrics = BoxMetrics()
+        box = (0, 0, 10, 10)
+        metrics.add([box], [])
+        self.assertEqual(metrics.summary()["ap50"], 0)
+        metrics.add([box], [((0, 0, 5, 10), .9)])
+        result = metrics.summary()
+        self.assertEqual(result["fn50"], 1)
+        self.assertAlmostEqual(result["ap50"], 51 / 101)
+        self.assertAlmostEqual(result["map50_95"], 51 / 1010)
 
 
 class DetectionGeometryTests(unittest.TestCase):

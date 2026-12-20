@@ -9,14 +9,71 @@ from statistics import mean
 import sys
 
 import cv2
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from demo_lop_hoc import PersonDetector
 
 
-def annotation_count(path):
-    root = ET.parse(path).getroot()
-    return len(root.findall("object"))
+def annotation_boxes(path):
+    return [tuple(float(obj.findtext("bndbox/" + key))
+                  for key in ("xmin", "ymin", "xmax", "ymax"))
+            for obj in ET.parse(path).getroot().findall("object")]
+
+
+class BoxMetrics:
+    """One class, one match per annotation at each IoU threshold."""
+
+    thresholds = np.arange(50, 100, 5) / 100
+
+    def __init__(self):
+        self.total = 0
+        self.scores = []
+        self.matches = []
+
+    def add(self, truth, detections):
+        self.total += len(truth)
+        ordered = sorted(detections, key=lambda pair: -pair[1])
+        self.scores.extend(score for _, score in ordered)
+        matched = np.zeros((len(ordered), len(self.thresholds)), dtype=bool)
+        if truth and ordered:
+            gt = np.asarray(truth, dtype=float)
+            pred = np.asarray([box for box, _ in ordered], dtype=float)[:, None]
+            lower = np.maximum(gt[:, :2], pred[:, :, :2])
+            upper = np.minimum(gt[:, 2:], pred[:, :, 2:])
+            inter = np.maximum(upper - lower, 0).prod(axis=2)
+            union = ((gt[:, 2:] - gt[:, :2]).prod(axis=1)
+                     + (pred[:, :, 2:] - pred[:, :, :2]).prod(axis=2) - inter)
+            iou = inter / np.maximum(union, 1e-12)
+            used = np.zeros((len(self.thresholds), len(gt)), dtype=bool)
+            columns = np.arange(len(self.thresholds))
+            for i, overlap in enumerate(iou):
+                available = np.where(used, -1, overlap)
+                best = available.argmax(axis=1)
+                valid = available[columns, best] >= self.thresholds
+                matched[i] = valid
+                used[columns[valid], best[valid]] = True
+        self.matches.append(matched)
+        return int(matched[:, 0].sum())
+
+    def summary(self):
+        n = len(self.scores)
+        order = np.argsort(-np.asarray(self.scores), kind="stable")
+        hits = np.concatenate(self.matches)[order].cumsum(axis=0)
+        tp = int(hits[-1, 0]) if n else 0
+        aps = []
+        if self.total:
+            grid = np.arange(101) / 100
+            for counts in hits.T:
+                precision = counts / np.arange(1, n + 1)
+                envelope = np.maximum.accumulate(precision[::-1])[::-1]
+                indices = np.searchsorted(counts / self.total, grid)
+                aps.append(float(np.append(envelope, 0)[indices].mean()))
+        return dict(tp50=tp, fp50=n-tp, fn50=self.total-tp,
+                    precision50=tp/n if n else None,
+                    recall50=tp/self.total if self.total else None,
+                    ap50=aps[0] if aps else None,
+                    map50_95=mean(aps) if aps else None)
 
 
 def main():
@@ -47,6 +104,7 @@ def main():
     if not split:
         parser.error(f"Split {args.split!r} không có ảnh trong {root}")
     rows = []
+    boxes = BoxMetrics()
     with PersonDetector(
         args.model,
         enable_roi_filter=not args.no_roi_filter,
@@ -67,9 +125,14 @@ def main():
                 imgsz=args.imgsz,
             )
             elapsed_ms = (time.perf_counter() - started) * 1000
-            count_gt = annotation_count(xml_path)
+            truth = annotation_boxes(xml_path)
+            count_gt = len(truth)
+            tp = boxes.add(truth, detections)
             rows.append({
                 "sample_id": sample_id,
+                "tp50": tp,
+                "fp50": len(detections) - tp,
+                "fn50": count_gt - tp,
                 "count_gt": count_gt,
                 "count_pred": len(detections),
                 "abs_error": abs(len(detections) - count_gt),
@@ -87,6 +150,7 @@ def main():
     errors = [row["abs_error"] for row in rows]
     latency = [row["inference_ms"] for row in rows]
     metrics = {
+        **boxes.summary(),
         "dataset": f"SCUT-HEAD Part A official {args.split} split",
         "samples": len(rows),
         "model": args.model,

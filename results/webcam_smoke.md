@@ -20,6 +20,8 @@ Camera 0 mở ở 1280×720; driver báo 30 FPS. Với 11n-head, confidence 0,10
 
 ## Giới hạn
 
+Lượt 8 frame với `--imgsz 640` trong `outputs/smoke_current_frames.csv` cho 0 box, trung vị 29,52 ms và trung bình 10,39 FPS từ frame thứ hai. Không thể suy ra trong cảnh có bao nhiêu người từ kết quả này.
+
 Một lượt smoke ngắn sau đó vẫn mở được camera ở cùng kích thước nhưng toàn bộ frame có count bằng 0. Trạng thái/cảnh camera có thể đã thay đổi; không có nhãn thủ công để xác định lượt nào đúng. Vì vậy các số phía trên chỉ chứng minh app đọc camera, chạy detector, hiển thị và tự đóng; không dùng làm độ chính xác hoặc số người thật.
 
 CSV frame/session chỉ ở `outputs/` cục bộ và bị Git ignore; các lần chạy tiếp theo có thể ghi đè. Aggregate trong Markdown không chứa ảnh, tên hoặc ID.

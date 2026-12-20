@@ -62,11 +62,11 @@ class PersonDetector:
     ):
         self.enable_roi_filter = enable_roi_filter
         self.enable_tiling = enable_tiling
+        if Path(model_name).name != model_name or not model_name.endswith(".pt"):
+            raise ValueError("--model chỉ nhận tên file .pt trong thư mục models/")
         model_path = Path(__file__).resolve().parent / "models" / model_name
         model_path.parent.mkdir(parents=True, exist_ok=True)
         if not model_path.is_file():
-            if Path(model_name).name != model_name or not model_name.endswith(".pt"):
-                raise ValueError("--model chỉ nhận tên file .pt trong thư mục models/")
             print(f"Dang tai weights {model_name} tu Hugging Face...")
             from huggingface_hub import hf_hub_download
 
@@ -731,11 +731,14 @@ def main():
     if args.imgsz < 32:
         raise SystemExit("--imgsz cần từ 32 pixel trở lên")
     # Load the model before opening cameras so setup errors don't lock them.
-    person_detector = PersonDetector(
-        args.model,
-        enable_roi_filter=not args.no_roi_filter,
-        enable_tiling=not args.no_tiling,
-    )
+    try:
+        person_detector = PersonDetector(
+            args.model,
+            enable_roi_filter=not args.no_roi_filter,
+            enable_tiling=not args.no_tiling,
+        )
+    except (ValueError, OSError, RuntimeError, EOFError) as error:
+        raise SystemExit(f"Không tải được model {args.model}: {error}") from None
     is_camera = args.source == "camera" or args.source.isdigit()
     if args.source.isdigit():
         camera_index = int(args.source)
@@ -743,6 +746,8 @@ def main():
         camera_index = 0
     else:
         camera_index = None
+    if args.headless and is_camera:
+        raise SystemExit("--headless chỉ hỗ trợ video file.")
     camera = open_camera(camera_index) if is_camera else None
     if not is_camera:
         camera = cv2.VideoCapture(args.source)
@@ -754,8 +759,6 @@ def main():
         camera, camera_index = find_next_camera(-1)
     if camera is None:
         raise SystemExit("Không tìm thấy camera. Thử --source 0 hoặc mở video bằng --source <đường_dẫn>.")
-    if args.headless and mode == "camera":
-        raise SystemExit("--headless chỉ hỗ trợ video file; camera trực tiếp cần cửa sổ để kết thúc an toàn.")
     image_frame = None
     image_name = ""
     body_detector_holder = {"value": None}
@@ -808,7 +811,7 @@ def main():
     source_frame_index = 0
     source_fps_reported = camera.get(cv2.CAP_PROP_FPS)
     source_fps = source_fps_reported if source_fps_reported > 1 else CAMERA_FPS
-    source_label = f"camera:{camera_index}" if mode == "camera" else Path(args.source).name
+    source_label = f"camera:{camera_index}" if mode == "camera" else "video"
     previous_frame_started = None
     try:
         with person_detector as detector:
@@ -847,6 +850,7 @@ def main():
                             blank_dark_frames += 1
                         else:
                             blank_dark_frames = 0
+                            camera_signal_warning = False
                         if blank_dark_frames >= 5 and not camera_signal_warning:
                             print(
                                 "Cảnh báo: camera trả nhiều frame gần như "
@@ -899,7 +903,7 @@ def main():
                         "timestamp_seconds": round(
                             now - started_clock
                             if mode == "camera"
-                            else source_frame_index / source_fps,
+                            else (source_frame_index - 1) / source_fps,
                             3,
                         ),
                         "detected_count": len(person_detections),
@@ -1035,12 +1039,14 @@ def main():
                         except ValueError as error:
                             print(error)
                 elif action == "camera":
-                    if not is_camera:
-                        camera.release()
-                        camera, camera_index = find_next_camera(-1)
-                        is_camera = True
-                    elif camera is None:
-                        camera, camera_index = find_next_camera(-1)
+                    if not is_camera or camera is None:
+                        next_camera, next_index = find_next_camera(-1)
+                        if next_camera is None:
+                            print("Không tìm thấy camera trong các chỉ số 0-5.")
+                            continue
+                        if camera is not None:
+                            camera.release()
+                        camera, camera_index = next_camera, next_index
                     if camera is not None:
                         mode = "camera"
                         cv2.setWindowProperty(
@@ -1128,6 +1134,14 @@ def main():
                             print(error)
                 elif key in (ord("q"), 27):
                     break
+                if mode == "camera" and (action == "camera" or key in (ord("c"), ord("C"))):
+                    is_camera = True
+                    source_label = f"camera:{camera_index}"
+                    source_fps_reported = camera.get(cv2.CAP_PROP_FPS)
+                    previous_frame_started = None
+                    camera_properties_reported = False
+                    camera_signal_warning = False
+                    blank_dark_frames = 0
                 if args.max_frames and source_frame_index >= args.max_frames:
                     break
     finally:

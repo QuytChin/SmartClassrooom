@@ -67,6 +67,7 @@ Sai số tăng mạnh ở các ảnh đông, là điều kiện liên quan trự
 ## Tệp nguồn và tái lập
 
 - Aggregate metrics: [`scut_head_part_a_test.json`](scut_head_part_a_test.json)
+- [Độ chính xác khung bao và lỗi bị che khuất khi chỉ xét số đếm](boxes.md)
 - Lệnh tải/chuẩn bị và chạy evaluator: [`README.md`](README.md)
 - Protocol: [`../docs/evaluation_protocol.md`](../docs/evaluation_protocol.md)
 - Nguồn dữ liệu: [HCIILAB SCUT-HEAD Dataset Release](https://github.com/HCIILAB/SCUT-HEAD-Dataset-Release)

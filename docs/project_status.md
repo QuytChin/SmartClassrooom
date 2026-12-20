@@ -16,6 +16,9 @@ Cập nhật: 2026-12-20. Nhánh: `smartclassroom-upgrade`.
 
 ## Baseline và quyết định
 
+- Đã đo [precision, recall và AP trên 500 ảnh](../results/boxes.md). Kết quả cho thấy nhiều ảnh đếm đúng tổng vẫn có lỗi định vị.
+- Cài mới Python 3.12 từ `requirements_demo.txt` chỉ dùng `opencv-python` (5.1.0.95). `python -m pip check` và 7 test chạy đạt. Video tổng hợp 640×360 ở 10 FPS qua `--headless --imgsz 960 --max-frames 8`, log khớp 8/8 nhãn rỗng. Frame 1 ứng với 0 giây. Đã kiểm tra lỗi video thiếu và đường dẫn model ngoài thư mục.
+
 - Repo ban đầu: `b2c6c6d` (`main` theo dõi `origin/main`). Tạo nhánh làm việc trước khi sửa; file `huongdan.md` là file untracked do người dùng cung cấp.
 - Lệnh baseline: `python -c "import demo_lop_hoc"`; lỗi đầu tiên là thiếu `mediapipe`. Chưa chạy webcam hoặc inference.
 - Code hiện kết hợp head detector, tiling, tiền xử lý thích nghi và tracking; CLI có nguồn/model/confidence/output. `v8s-head.pt` là model head detection class 0 theo model card, AGPL-3.0; thông tin nguồn nằm trong `docs/model_sources.md`.
