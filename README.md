@@ -25,7 +25,9 @@ python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess clahe --fra
 Lệnh train head detector có thể đổi initial weights bằng `--model` và dataset bằng `--data`. Ví dụ cho candidate YOLO26s sau khi dữ liệu gộp đã chuẩn bị:
 
 ```powershell
-python training/train_head_detector.py --model models/yolo26s.pt --data .codex-build/scut_head_combined_v3/dataset.yaml --imgsz 960 --batch 2 --workers 4 --name yolo26s_heads_combined
+python training/prepare_scut_head_combined.py --openimages .codex-build/openimages_head_v1 --ucolaeo .codex-build/ucolaeo_head_v2 --ucolaeo-frame-stride 5 --output .codex-build/scut_head_combined_v4
+python training/train_head_detector.py --model models/yolo26s.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo26s_heads_combined
+python training/train_head_detector.py --model models/11n-head.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo11n_heads_combined
 ```
 
 After a candidate is selected using validation only, evaluate the held-out Hollywood movie groups with:

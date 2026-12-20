@@ -125,8 +125,35 @@ def copy_openimages(source_root: Path, output: Path):
     return result
 
 
+def copy_ucolaeo(source_root: Path, output: Path, frame_stride: int = 5):
+    result = {}
+    for split in ("train", "val"):
+        image_src = source_root / "images" / split
+        label_src = source_root / "labels" / split
+        image_dst = output / "images" / split
+        label_dst = output / "labels" / split
+        image_dst.mkdir(parents=True, exist_ok=True)
+        label_dst.mkdir(parents=True, exist_ok=True)
+        files = sorted(image_src.glob("*.jpg"))
+        if not files:
+            raise ValueError(f"UCO-LAEO {split} split is empty: {image_src}")
+        boxes = 0
+        for src in files:
+            frame_index = int(src.stem.rsplit("_", 1)[1])
+            if frame_index % frame_stride:
+                continue
+            out_stem = f"U_{src.stem}"
+            shutil.copyfile(src, image_dst / f"{out_stem}.jpg")
+            text = (label_src / f"{src.stem}.txt").read_text(encoding="utf-8")
+            (label_dst / f"{out_stem}.txt").write_text(text, encoding="utf-8")
+            boxes += len(text.splitlines())
+        result[f"U_{split}"] = {"images": sum(1 for path in files if int(path.stem.rsplit("_", 1)[1]) % frame_stride == 0), "boxes": boxes, "frame_stride": frame_stride}
+    return result
+
+
 def prepare(part_a: Path, part_b: Path, output: Path, hollywood: Path | None = None,
-            openimages: Path | None = None):
+            openimages: Path | None = None, ucolaeo: Path | None = None,
+            ucolaeo_frame_stride: int = 5):
     if not part_a.is_dir():
         raise FileNotFoundError(part_a)
     if not part_b.is_file():
@@ -144,6 +171,12 @@ def prepare(part_a: Path, part_b: Path, output: Path, hollywood: Path | None = N
         if not openimages.is_dir():
             raise FileNotFoundError(openimages)
         counts.update(copy_openimages(openimages, output))
+    if ucolaeo is not None:
+        if not ucolaeo.is_dir():
+            raise FileNotFoundError(ucolaeo)
+        if ucolaeo_frame_stride < 1:
+            raise ValueError("UCO-LAEO frame stride must be positive")
+        counts.update(copy_ucolaeo(ucolaeo, output, ucolaeo_frame_stride))
     root = output.resolve().as_posix()
     yaml_path = output / "dataset.yaml"
     yaml_path.write_text(
@@ -151,11 +184,12 @@ def prepare(part_a: Path, part_b: Path, output: Path, hollywood: Path | None = N
         encoding="utf-8",
     )
     (output / "provenance.txt").write_text(
-        "SCUT-HEAD A/B official train/val plus movie-disjoint Hollywood Heads and Open Images head train/val.\n"
+        "SCUT-HEAD A/B official train/val plus movie-disjoint Hollywood Heads, Open Images and UCO-LAEO train/val.\n"
         f"Part A archive SHA-256: {PART_A_SHA256}\n"
         f"Part B archive SHA-256: {PART_B_SHA256}\n"
         f"Hollywood input: {hollywood.resolve() if hollywood else 'not included'}\n"
         f"Open Images input: {openimages.resolve() if openimages else 'not included'}\n"
+        f"UCO-LAEO input: {ucolaeo.resolve() if ucolaeo else 'not included'}\n"
         "All official/test partitions are excluded from the training YAML.\n"
         "Academic/non-commercial use only where specified by dataset source.\n",
         encoding="utf-8",
@@ -169,9 +203,11 @@ def main():
     parser.add_argument("--part-b", type=Path, default=Path("data/raw/SCUT_HEAD_Part_B.zip"))
     parser.add_argument("--hollywood", type=Path, default=Path(".codex-build/hollywood_heads_v1"))
     parser.add_argument("--openimages", type=Path)
-    parser.add_argument("--output", type=Path, default=Path(".codex-build/scut_head_combined_v3"))
+    parser.add_argument("--ucolaeo", type=Path)
+    parser.add_argument("--ucolaeo-frame-stride", type=int, default=5)
+    parser.add_argument("--output", type=Path, default=Path(".codex-build/scut_head_combined_v4"))
     args = parser.parse_args()
-    counts, yaml_path = prepare(args.part_a, args.part_b, args.output, args.hollywood, args.openimages)
+    counts, yaml_path = prepare(args.part_a, args.part_b, args.output, args.hollywood, args.openimages, args.ucolaeo, args.ucolaeo_frame_stride)
     print(f"Prepared {counts}; dataset YAML: {yaml_path}")
 
 

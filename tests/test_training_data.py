@@ -7,6 +7,7 @@ from unittest.mock import patch
 from demo_lop_hoc import PersonDetector
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
 from training.prepare_openimages_head import convert_boxes, read_head_boxes
+from training.prepare_ucolaeo_head import parse_head_annotations, yolo_lines
 
 
 class HollywoodHeadsPreparationTests(unittest.TestCase):
@@ -69,6 +70,17 @@ class OpenImagesPreparationTests(unittest.TestCase):
 
     def test_normalized_openimages_box_conversion(self):
         self.assertEqual(convert_boxes([(0.1, 0.2, 0.3, 0.6)]), ["0 0.2000000 0.4000000 0.2000000 0.4000000"])
+
+
+class UcoLaeoPreparationTests(unittest.TestCase):
+    def test_parses_one_based_frame_markers_and_empty_frames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "clip_heads.txt"
+            path.write_text("1\n10 20 30 40 front\n2\n3\n50 60 80 90 left\n", encoding="utf-8")
+            self.assertEqual(parse_head_annotations(path), [[(10, 20, 30, 40)], [], [(50, 60, 80, 90)]])
+
+    def test_clips_and_normalizes_boxes(self):
+        self.assertEqual(yolo_lines([(-5, 10, 25, 20)], 100, 100), ["0 0.1250000 0.1500000 0.2500000 0.1000000"])
 
 
 class DetectorCheckpointPathTests(unittest.TestCase):
