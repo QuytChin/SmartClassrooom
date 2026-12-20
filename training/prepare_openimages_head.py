@@ -12,7 +12,9 @@ import requests
 from PIL import Image
 
 HEAD_CLASS = "/m/04hgtk"
-IMAGE_BASE = "https://storage.googleapis.com/open-images-dataset"
+# The official downloader uses the public Open Images S3 bucket. The older
+# storage.googleapis.com bucket endpoint now returns 403 for these image IDs.
+IMAGE_BASE = "https://open-images-dataset.s3.amazonaws.com"
 ALLOWED_LICENSES = {"https://creativecommons.org/licenses/by/2.0"}
 
 

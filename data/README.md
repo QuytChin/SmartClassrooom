@@ -27,7 +27,7 @@ The combined train/validation counts from A/B and Hollywood Heads are 3,320 imag
 
 ## Open Images V6
 
-The [official Open Images V6 download page](https://storage.googleapis.com/openimages/web/download_v6.html) provides per-class bounding boxes and image/license metadata. The project filters class MID `/m/04hgtk` (Human head), ignores group-of boxes, and allows only images whose metadata says CC BY 2.0. Image downloads use the official Open Images dataset bucket. Raw annotation and metadata downloads are in progress under ignored `data/raw/`; image and box counts will be recorded after the filtered subset has been prepared. Do not use the full image set's public CC label as a substitute for checking each selected image's metadata.
+The [official Open Images V6 download page](https://storage.googleapis.com/openimages/web/download_v6.html) provides per-class bounding boxes and image/license metadata. The project filters class MID `/m/04hgtk` (Human head), ignores group-of boxes, and allows only images whose metadata says CC BY 2.0. Raw annotation and metadata CSVs are complete under ignored `data/raw/`. Images use the public S3 bucket `open-images-dataset`, as in the official downloader; the older `storage.googleapis.com/open-images-dataset` URL returned 403 and is no longer used. A one-image S3 smoke download passed; the selected subset is now being downloaded to ignored `.codex-build/openimages_head_v2`. Record final valid-image and box counts after preparation. Do not use the full image set's public CC label as a substitute for checking each selected image's metadata.
 
 ## UCO-LAEO video
 
