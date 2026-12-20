@@ -18,10 +18,12 @@ def digest(path):
     return value.hexdigest()
 
 
-def convert_annotation(xml_bytes):
+def convert_annotation(xml_bytes, fallback_size=None):
     root = ET.fromstring(xml_bytes)
     width = float(root.findtext("size/width", "0"))
     height = float(root.findtext("size/height", "0"))
+    if (width <= 0 or height <= 0) and fallback_size:
+        width, height = map(float, fallback_size)
     if width <= 0 or height <= 0:
         raise ValueError("XML thiếu kích thước ảnh hợp lệ.")
     labels = []
