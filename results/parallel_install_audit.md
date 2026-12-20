@@ -6,12 +6,15 @@ Kiểm tra trên Python 3.12.10 ngày 20/12/2026.
 |---|---:|---:|---:|---|
 | .venv | 5.1.0 | 8.4.250 | 2.16.0+cpu | pass |
 | .codex-build/core-clean | 5.1.0 | 8.4.250 | 2.16.0+cpu | pass |
+| .codex-build/pose-clean | 5.1.0 | 8.4.250 | 2.16.0 | pass |
 
 Môi trường core-clean được tạo mới và cài theo `requirements_demo.txt`. Video tổng hợp 8 frame chạy qua `--headless --imgsz 960`, CSV có 8 hàng, timestamp đầu bằng 0. Kết quả trên dữ liệu synthetic này chỉ xác nhận luồng phần mềm.
 
 ## Pose optional
 
-`pip install --dry-run -r requirements_pose.txt` hoàn tất. `mediapipe==1.5.0` yêu cầu thêm `opencv-contrib-python` cùng lúc Ultralytics kéo `opencv-python`. Hai distribution cùng cài namespace `cv2`. Cả hai cùng ở bản 5.1.0.95 trên máy hiện tại, nên `pip check` không báo xung đột. Tuy nhiên hai gói có thể ghi đè file của nhau khi chọn phiên bản khác hoặc cài trên môi trường khác. `requirements_pose.txt` chưa được xác nhận trong clean venv tách biệt. Đã chạy MediaPipe inference qua `.venv` hiện tại, không phải fresh install optional.
+Đã cài mới `requirements_pose.txt` trong `.codex-build/pose-clean` bằng Python 3.12. `pip check` đạt; import thành công OpenCV 5.1.0, MediaPipe 1.5.0 và Ultralytics 8.4.250. Video tổng hợp chạy qua `demo_lop_hoc.py --pose --headless --max-frames 8`, ghi session CSV. Đây là smoke test plumbing, không đánh giá pose accuracy.
+
+`mediapipe==1.5.0` yêu cầu thêm `opencv-contrib-python` cùng lúc Ultralytics kéo `opencv-python`. Hai distribution cùng cài namespace `cv2`; clean venv vừa kiểm tra chạy được và `pip check` không báo xung đột, nhưng cài đặt vẫn phụ thuộc việc hai gói cùng giữ phiên bản tương thích. Nên giữ môi trường pose riêng.
 
 Để giảm rủi ro, cài pose trong môi trường riêng bằng Python 3.12. Đừng chạy tuần tự `pip uninstall opencv-python` / cài contrib trong cùng môi trường vì thao tác đó có thể gỡ file `cv2` mà Ultralytics đang dùng.
 
