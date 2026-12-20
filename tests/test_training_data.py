@@ -9,6 +9,7 @@ from PIL import Image
 import numpy as np
 
 from demo_lop_hoc import PersonDetector, parse_args
+from config import is_yolo_model_path_available
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
 from training.prepare_openimages_head import convert_boxes, read_head_boxes
 from training.prepare_openimages_head_person import _sanitize_yolo_line, _yolo_line, prepare_split
@@ -181,6 +182,20 @@ class UcoLaeoPreparationTests(unittest.TestCase):
 
 
 class DetectorCheckpointPathTests(unittest.TestCase):
+    def test_runtime_model_path_accepts_pt_and_openvino_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkpoint = root / "model.pt"
+            checkpoint.write_bytes(b"weights")
+            openvino_dir = root / "openvino"
+            openvino_dir.mkdir()
+            (openvino_dir / "model.xml").write_text("<xml />", encoding="utf-8")
+            invalid_dir = root / "not_a_model"
+            invalid_dir.mkdir()
+            self.assertTrue(is_yolo_model_path_available(checkpoint))
+            self.assertTrue(is_yolo_model_path_available(openvino_dir))
+            self.assertFalse(is_yolo_model_path_available(invalid_dir))
+
     def test_cli_defaults_to_head_detector(self):
         with patch("sys.argv", ["demo_lop_hoc.py"]):
             args = parse_args()

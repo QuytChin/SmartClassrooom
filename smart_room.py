@@ -52,6 +52,7 @@ from config import (
     YOLO_HEAD_CONF_THRESHOLD,
     YOLO_HEAD_IMAGE_SIZE,
     YOLO_HEAD_IMAGE_MODEL_PATH,
+    is_yolo_model_path_available,
 )
 from database.attendance_db import AttendanceDB
 from vision.face_recognizer import FaceRecognitionEngine
@@ -448,9 +449,9 @@ def main() -> None:
         face_engine = FaceRecognitionEngine()
         video_pose = HeadPoseEstimator(mode="video")
         image_pose = HeadPoseEstimator(mode="image")
-        if YOLO_HEAD_CAMERA_MODEL_PATH.is_file():
+        if is_yolo_model_path_available(YOLO_HEAD_CAMERA_MODEL_PATH):
             yolo_cam_head = YOLO(str(YOLO_HEAD_CAMERA_MODEL_PATH))
-        if YOLO_HEAD_IMAGE_MODEL_PATH.is_file():
+        if is_yolo_model_path_available(YOLO_HEAD_IMAGE_MODEL_PATH):
             yolo_img_head = YOLO(str(YOLO_HEAD_IMAGE_MODEL_PATH))
         else:
             yolo_img_head = yolo_cam_head

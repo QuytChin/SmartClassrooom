@@ -1,0 +1,26 @@
+# Báo cáo fine-tune YOLO26n Head + Person
+
+Cập nhật 21/12/2026.
+
+## Run đã thực hiện
+
+- Khởi tạo từ checkpoint fine-tuned cục bộ trước đó (`best.pt`), không train từ đầu và không ghi đè model mặc định.
+- Dataset `.codex-build/datasets/openimages_head_person_v3`: 1.570 train ảnh, 585 validation ảnh; input 640, batch 4, CPU, seed 2026, 3 epochs.
+- Laptop: Intel Core i7-13620H, 16 logical CPUs, RAM 15,74 GiB, CUDA unavailable. Run hoàn thành trong khoảng 0,409 giờ (log Ultralytics); tổng `time` ở `results.csv` là 1.472 giây.
+- Checkpoint và log ở `.codex-build/training_runs/yolo26n_head_person_highdensity_clean_v1/`; không đưa vào Git.
+
+## Validation tổng hợp theo epoch
+
+| Epoch | Precision | Recall | mAP50 | mAP50–95 |
+|---:|---:|---:|---:|---:|
+| 1 | 60,13% | 59,98% | 52,57% | 28,81% |
+| 2 | 61,70% | 59,34% | 54,25% | 30,45% |
+| 3 | 61,10% | 59,90% | 53,59% | 30,38% |
+
+Checkpoint `best.pt` per-class validation: Head P/R/mAP50/mAP50–95 = 71,7/68,7/68,0/38,7%; Person = 51,5/49,8/40,4/22,2%. Chưa lớp nào đạt 80% P/R. Training không làm tăng Head performance so với baseline trong phép đo độc lập.
+
+## So sánh test và quyết định
+
+Ở cùng conf 0,05 trên 100 ảnh test, candidate có Head P/R/mAP50 49,8/75,8/64,2%, Count MAE 2,24 và Counting Accuracy 50,8%; Person 39,9/70,2/46,3%, MAE 3,67 và Counting Accuracy 43,4%. Baseline tương ứng Head 54,9/76,3/68,7%, MAE 2,16, Accuracy 54,3%; Person 37,0/52,7/31,8%, MAE 2,47, Accuracy 54,4%.
+
+Fine-tune cải thiện Person mAP50/Recall nhưng làm giảm Head P/mAP50 và count accuracy của cả hai lớp. **Không đổi default**. Xem [head/person evaluation](head_person_evaluation.md) và [counting evaluation](counting_evaluation.md).

@@ -1,12 +1,12 @@
 # SmartClassroom
 
-Demo cục bộ để đếm vùng đầu trong luồng webcam/video bằng YOLO và xuất thống kê tổng hợp. Có benchmark offline trên SCUT-HEAD Part A; chưa có kết quả đánh giá trên video lớp học mục tiêu.
+Demo cục bộ để phát hiện và đếm Head/Person riêng trong webcam/video bằng YOLO26n, đồng thời xuất thống kê tổng hợp. Baseline đã được so với fine-tune trên public Open Images test; chưa có video lớp học mục tiêu được gán nhãn để xác nhận accuracy webcam.
 
 ## Môi trường
 
 - Windows 11, Python 3.12 (môi trường hiện tại).
 - Cài dependency trong môi trường ảo: `python -m venv .venv`, sau đó kích hoạt môi trường và chạy `python -m pip install -r requirements_demo.txt`.
-- CLI mặc định dùng `models/yolo26n-head-person.pt`, checkpoint YOLO26n hai lớp Head/Person huấn luyện trên CrowdHuman. Mỗi frame gọi model một lần; chỉ box Head đi vào bộ đếm để không cộng trùng box người.
+- CLI mặc định dùng `models/yolo26n-head-person.pt`, checkpoint YOLO26n hai lớp Head/Person huấn luyện trên CrowdHuman. Mỗi frame gọi model một lần; Head và Person có tracker/count filter độc lập và không cộng hai count với nhau.
 
 ## Chạy
 
@@ -27,7 +27,14 @@ python training/prepare_openimages_head_person.py --source .codex-build/openimag
 python training/train_head_detector.py --model models/yolo26n-head-person.pt --data .codex-build/openimages_head_person_v1/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo26n_head_person_openimages_v1
 ```
 
-For a trained candidate, pass `.codex-build/training_runs/yolo26n_head_person_openimages_v1/weights/best.pt` to `--model`. The Open Images validation split is used for training diagnostics; choose runtime thresholds on SCUT Part A validation only, then report the held-out SCUT test splits once.
+The high-density public-data preparation used in the latest experiment can be reproduced from local Open Images annotation/metadata CSVs:
+
+```powershell
+python training/prepare_openimages_high_density.py --annotations .codex-build/openimages_v6/oidv6-train-annotations-bbox.csv --metadata .codex-build/openimages_v6/oidv6-train-images-with-labels-with-rotation.csv --existing .codex-build/datasets/openimages_head_person_v2 --output .codex-build/datasets/openimages_head_person_v3
+python training/train_head_detector.py --model models/yolo26n-head-person.pt --data .codex-build/datasets/openimages_head_person_v3/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 3 --name yolo26n_head_person_highdensity_repro
+```
+
+Keep candidate weights under `.codex-build`; they are not the default. Open Images validation is for training diagnostics and threshold selection; report independent test once. Use `results/phase2_benchmark.md` for this project's current A/B evidence.
 
 SCUT Part B's official held-out test split can be prepared separately and evaluated with:
 
@@ -38,7 +45,7 @@ python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/scut_part_b_
 
 Chọn camera trong cửa sổ; `C` thử camera kế tiếp, `I`/nút NAP ANH chọn ảnh tĩnh, `Q` hoặc `Esc` kết thúc. `--confidence`, `--imgsz`, `--model`, `--output` và `--frame-log` cho phép đặt ngưỡng, kích thước inference, weights và nơi xuất CSV. Mặc định ghi thống kê phiên và log từng frame vào `outputs/`. `--max-frames N` tự dừng sau N frame nguồn, hữu ích cho smoke test webcam có giới hạn; `--headless` không mở cửa sổ và phù hợp với video file.
 
-YOLO26n chạy một lần trên toàn frame, không tiled crop và không áp dụng morphology hậu kỳ lên box. Cả hai lớp được giải mã từ cùng output; bộ đếm đầu chỉ dùng class Head.
+YOLO26n chạy một lần trên toàn frame, không tiled crop và không áp dụng morphology hậu kỳ lên box. Cả hai lớp được giải mã từ cùng output; Head và Person count được tính riêng.
 
 Để đối chiếu với nhãn thủ công CSV (`frame,count_gt`):
 
@@ -113,6 +120,33 @@ SMART ROOM có hai luồng: sinh viên đăng ký khuôn mặt/check-in trên đ
 
 Chạy ba terminal theo [hướng dẫn SMART ROOM](CAMERA_CLASSROOM_GUIDE.md): server, Cloudflare Tunnel cho điện thoại, rồi camera lớp. Dashboard: `http://localhost:8080/dashboard`. Giữ server, tunnel, Camo Studio và camera mở trong lúc thử. Camera mặc định chỉ quan sát; check-in chính thức qua điện thoại. Camera không kết luận mức tập trung từ hướng đầu.
 
+Mặc định SMART ROOM nạp PyTorch baseline. Có thể thử OpenVINO export local bằng PowerShell trước khi chạy app:
+
+```powershell
+$env:SMART_ROOM_HEAD_MODEL = ".codex-build\exports\yolo26n-head-person_openvino_model"
+python smart_room.py
+```
+
+Đây là runtime tùy chọn, weights mặc định không đổi. Export OpenVINO không được commit; xem throughput/RAM steady-state trong [laptop benchmark](results/laptop_benchmark.md).
+
 Server in admin token và camera token khi khởi động nếu chưa đặt biến môi trường. Không chia sẻ hoặc commit token. Nhận diện danh tính chỉ dùng hồ sơ đã đăng ký/được duyệt trong database; không dùng mặt tải từ Internet. Có thể đặt `SMART_ROOM_HEAD_MODEL` để dùng checkpoint detector đã train trên máy.
 
 Chi tiết tích hợp, kiểm thử và trạng thái fine-tune detector: [results/smart_room_integration.md](results/smart_room_integration.md).
+
+Dashboard camera lớp hiển thị Head Count, Person Count, ngưỡng confidence, Detection FPS, Processing FPS, CPU/RAM, model, input resolution và trạng thái camera. Hướng đầu là quan sát hình ảnh; cúi đầu có thể là ghi bài và không tự kết luận mức độ tập trung.
+
+## Kết quả và giới hạn
+
+- [Nghiên cứu model](results/model_research.md)
+- [Chất lượng dữ liệu](results/dataset_quality_report.md)
+- [Training](results/training_report.md)
+- [Head/Person metrics](results/head_person_evaluation.md)
+- [Counting metrics](results/counting_evaluation.md)
+- [Tracking evaluation](results/tracking_evaluation.md)
+- [Laptop CPU/RAM](results/laptop_benchmark.md)
+- [Webcam laptop](results/laptop_webcam_benchmark.md)
+- [Public test 4–5 người](results/classroom_4_5_people_benchmark.md)
+- [Camo/iPhone](results/iphone_camo_benchmark.md)
+- [Final acceptance](results/final_acceptance.md)
+
+Trên holdout public test hiện chưa đạt 80% cho cả Head và Person. Webcam 4–5 người, video lớp thật và Camo chưa được xác nhận. Xem [phase 2 benchmark](results/phase2_benchmark.md) để biết cấu hình, protocol và so sánh threshold.

@@ -20,6 +20,12 @@ YOLO_HEAD_IMAGE_MODEL_PATH = YOLO_HEAD_CAMERA_MODEL_PATH
 YOLO_HEAD_CONF_THRESHOLD = 0.05
 YOLO_HEAD_IMAGE_SIZE = 960
 
+
+def is_yolo_model_path_available(path: Path) -> bool:
+    """Accept local Ultralytics checkpoints and exported OpenVINO IR folders."""
+    path = Path(path)
+    return path.is_file() or (path.is_dir() and any(path.glob("*.xml")))
+
 # Cấu hình Camera & Cửa sổ
 MAX_CAMERA_INDEX = 5
 CAMERA_WIDTH = 1280
