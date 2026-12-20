@@ -1,14 +1,31 @@
-"""Prepare aligned Head/Person labels from the local CC BY Open Images subset."""
+"""Prepare clean, aligned Open Images Head/Person labels for YOLO26n.
+
+Images containing a target-class group-of box or depiction are excluded rather
+than silently converting incomplete annotations to negatives. Occluded and
+truncated real-object boxes are retained.
+"""
 import argparse
 import csv
+import hashlib
 import json
 import os
 import shutil
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 
 
 CLASS_IDS = {"/m/04hgtk": 0, "/m/01g317": 1}  # Human head, Person
+LICENSE_CC_BY_2 = "https://creativecommons.org/licenses/by/2.0/"
+DATASET_URL = "https://storage.googleapis.com/openimages/web/download_v6.html"
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _yolo_line(class_id, box):
@@ -23,31 +40,80 @@ def _selected_images(root, split):
     return {p.stem: p for p in directory.glob("*.jpg")}
 
 
-def prepare_split(annotation_csv, source_root, output, split):
+def _load_allowed_metadata(path, selected_ids, split):
+    """Return license-verified image metadata for the already selected files."""
+    metadata = {}
+    with Path(path).open("r", newline="", encoding="utf-8-sig") as stream:
+        for row in csv.DictReader(stream):
+            image_id = row.get("ImageID", "")
+            if image_id not in selected_ids:
+                continue
+            expected_subset = "validation" if split == "val" else split
+            if row.get("Subset", expected_subset) != expected_subset:
+                raise ValueError(f"Image {image_id} is in the wrong split.")
+            metadata[image_id] = row
+    missing = selected_ids - metadata.keys()
+    if missing:
+        raise ValueError(f"{len(missing)} selected image(s) lack source metadata.")
+    wrong_license = [iid for iid, row in metadata.items()
+                     if row.get("License") != LICENSE_CC_BY_2]
+    return {iid: row for iid, row in metadata.items() if iid not in wrong_license}, wrong_license
+
+
+def prepare_split(annotation_csv, source_root, output, split, allowed_image_ids=None):
     image_paths = _selected_images(source_root, split)
-    boxes = defaultdict(list)
-    with Path(annotation_csv).open("r", newline="", encoding="utf-8") as stream:
+    if allowed_image_ids is not None:
+        image_paths = {iid: path for iid, path in image_paths.items() if iid in allowed_image_ids}
+    boxes = defaultdict(lambda: {0: [], 1: []})
+    excluded = Counter()
+    attrs = Counter()
+    invalid_ids = set()
+    group_or_depiction_ids = set()
+    duplicate_boxes = 0
+
+    with Path(annotation_csv).open("r", newline="", encoding="utf-8-sig") as stream:
         for row in csv.DictReader(stream):
             image_id = row.get("ImageID", "")
             class_id = CLASS_IDS.get(row.get("LabelName"))
-            if image_id not in image_paths or class_id is None or row.get("IsGroupOf", "0") == "1":
+            if image_id not in image_paths or class_id is None:
                 continue
-            box = tuple(float(row[key]) for key in ("XMin", "YMin", "XMax", "YMax"))
+            if row.get("IsGroupOf", "0") == "1" or row.get("IsDepiction", "0") == "1":
+                group_or_depiction_ids.add(image_id)
+                excluded["target_group_or_depiction_rows"] += 1
+                continue
+            attrs[f"class_{class_id}_occluded_{row.get('IsOccluded', '-1')}"] += 1
+            attrs[f"class_{class_id}_truncated_{row.get('IsTruncated', '-1')}"] += 1
+            try:
+                box = tuple(float(row[key]) for key in ("XMin", "YMin", "XMax", "YMax"))
+            except (KeyError, TypeError, ValueError):
+                invalid_ids.add(image_id)
+                excluded["malformed_box_rows"] += 1
+                continue
             line = _yolo_line(class_id, box)
-            if line and line not in boxes[(image_id, class_id)]:
-                boxes[(image_id, class_id)].append(line)
+            if line is None:
+                invalid_ids.add(image_id)
+                excluded["invalid_box_rows"] += 1
+                continue
+            if line in boxes[image_id][class_id]:
+                duplicate_boxes += 1
+            else:
+                boxes[image_id][class_id].append(line)
 
     image_dir = Path(output) / "images" / split
     label_dir = Path(output) / "labels" / split
     image_dir.mkdir(parents=True, exist_ok=True)
     label_dir.mkdir(parents=True, exist_ok=True)
-    counts = {"images": 0, "head_boxes": 0, "person_boxes": 0}
-    for image_id, source in image_paths.items():
-        head = boxes.get((image_id, 0), [])
-        person = boxes.get((image_id, 1), [])
-        # A missing class must not be represented by a negative label when the
-        # source annotation only provides a different task/class subset.
+    counts = Counter()
+    for image_id, source in sorted(image_paths.items()):
+        if image_id in group_or_depiction_ids:
+            counts["excluded_group_or_depiction_images"] += 1
+            continue
+        if image_id in invalid_ids:
+            counts["excluded_invalid_images"] += 1
+            continue
+        head, person = boxes[image_id][0], boxes[image_id][1]
         if not head or not person:
+            counts["excluded_missing_class_images"] += 1
             continue
         destination = image_dir / source.name
         try:
@@ -60,21 +126,59 @@ def prepare_split(annotation_csv, source_root, output, split):
         counts["images"] += 1
         counts["head_boxes"] += len(head)
         counts["person_boxes"] += len(person)
-    return counts
+
+    counts["candidate_images"] = len(image_paths)
+    counts["duplicate_boxes_removed"] = duplicate_boxes
+    counts["excluded_target_group_or_depiction_rows"] = excluded["target_group_or_depiction_rows"]
+    counts["excluded_invalid_box_rows"] = excluded["invalid_box_rows"] + excluded["malformed_box_rows"]
+    counts["occluded_boxes_retained"] = sum(v for k, v in attrs.items() if k.endswith("occluded_1"))
+    counts["truncated_boxes_retained"] = sum(v for k, v in attrs.items() if k.endswith("truncated_1"))
+    counts["attribute_rows"] = dict(sorted(attrs.items()))
+    return dict(counts)
 
 
-def prepare(source_root, train_csv, val_csv, output):
+def _write_attribution(path, rows):
+    fields = ["split", "ImageID", "License", "Author", "Title", "OriginalURL",
+              "OriginalLandingURL", "AuthorProfileURL", "OriginalMD5"]
+    with Path(path).open("w", newline="", encoding="utf-8-sig") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def prepare(source_root, train_csv, val_csv, train_metadata_csv, val_metadata_csv, output):
     output = Path(output)
     if output.exists() and any(output.iterdir()):
         raise FileExistsError(f"Output is not empty: {output}")
     output.mkdir(parents=True, exist_ok=True)
+    all_metadata = {}
+    wrong_license = Counter()
+    for split, path in (("train", train_metadata_csv), ("val", val_metadata_csv)):
+        selected_ids = set(_selected_images(source_root, split))
+        metadata, rejected = _load_allowed_metadata(path, selected_ids, split)
+        all_metadata[split] = metadata
+        wrong_license[split] = len(rejected)
+
     summary = {
-        "source": "Open Images V6 train + V5 validation, selected CC BY 2.0 head-image subset",
+        "source": "Open Images V6 train + official validation metadata used by the V6 release",
+        "source_url": DATASET_URL,
+        "download_date": datetime.now().astimezone().isoformat(timespec="seconds"),
         "class_ids": {"0": "head (/m/04hgtk)", "1": "person (/m/01g317)"},
-        "license_filter": "CC BY 2.0, inherited from source subset metadata filter",
-        "train": prepare_split(train_csv, source_root, output, "train"),
-        "val": prepare_split(val_csv, source_root, output, "val"),
+        "license_filter": LICENSE_CC_BY_2,
+        "images_license_note": "Image license checked per source metadata; annotations are Google CC BY 4.0.",
+        "train": prepare_split(train_csv, source_root, output, "train", set(all_metadata["train"])),
+        "val": prepare_split(val_csv, source_root, output, "val", set(all_metadata["val"])),
+        "rejected_license_images": dict(wrong_license),
+        "annotation_sha256": {"train": sha256(train_csv), "val": sha256(val_csv)},
+        "metadata_sha256": {"train": sha256(train_metadata_csv), "val": sha256(val_metadata_csv)},
     }
+    attribution_rows = [
+        {"split": split, **row}
+        for split, metadata in all_metadata.items()
+        for image_id, row in metadata.items()
+        if (output / "images" / split / f"{image_id}.jpg").is_file()
+    ]
+    _write_attribution(output / "attribution_manifest.csv", attribution_rows)
     (output / "dataset.yaml").write_text(
         f"path: {output.resolve().as_posix()}\ntrain: images/train\nval: images/val\n"
         "nc: 2\nnames: [head, person]\n", encoding="utf-8"
@@ -90,9 +194,15 @@ def main():
     parser.add_argument("--source", type=Path, default=Path(".codex-build/openimages_head_v2"))
     parser.add_argument("--train-csv", type=Path, default=Path("data/raw/oidv6-train-annotations-bbox.csv"))
     parser.add_argument("--val-csv", type=Path, default=Path("data/raw/oidv5-validation-annotations-bbox.csv"))
-    parser.add_argument("--output", type=Path, default=Path(".codex-build/openimages_head_person_v1"))
+    parser.add_argument("--train-metadata-csv", type=Path,
+                        default=Path("data/raw/oidv6-train-images-with-labels-with-rotation.csv"))
+    parser.add_argument("--val-metadata-csv", type=Path,
+                        default=Path("data/raw/oidv5-validation-images-with-rotation.csv"))
+    parser.add_argument("--output", type=Path,
+                        default=Path(".codex-build/datasets/openimages_head_person_v2"))
     args = parser.parse_args()
-    result = prepare(args.source, args.train_csv, args.val_csv, args.output)
+    result = prepare(args.source, args.train_csv, args.val_csv,
+                     args.train_metadata_csv, args.val_metadata_csv, args.output)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

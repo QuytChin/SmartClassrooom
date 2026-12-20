@@ -7,9 +7,10 @@ Cập nhật: 2026-12-21 (giờ Việt Nam). Nhánh làm việc: `smart`, theo d
 | Phần | Trạng thái | Bằng chứng và việc còn thiếu |
 |---|---|---|
 | Source và tích hợp SMART ROOM | Đã tích hợp | Điện thoại là luồng điểm danh chính; camera lớp đếm/quan sát, tên chỉ ghép với hồ sơ đã duyệt trong DB cục bộ. Camera không tự ghi điểm danh. Hướng dẫn chạy: [CAMERA_CLASSROOM_GUIDE.md](../CAMERA_CLASSROOM_GUIDE.md). Chưa thử đầu-cuối với Camo và điện thoại trong lượt hiện tại. |
-| API và bảo vệ luồng | Đã kiểm tra | API smoke trên DB dùng tạm: dashboard ẩn danh 401, giáo viên hợp lệ 200, quan sát camera thiếu Bearer 401, QR thiếu xác thực 401. Bộ test repo hiện có: 67/67 qua `python -m unittest discover -s tests -q`, bao gồm phục hồi track sau khoảng che ngắn. |
-| Detector đầu/người | YOLO26n hai lớp; baseline tạm giữ | `models/yolo26n-head-person.pt`, class 0=head, class 1=person, một lần predict trên mỗi frame. Hai count và tracker tách riêng trên SMART ROOM, video và ảnh tĩnh; dashboard hiện chưa có đủ resource/confidence telemetry theo task mới. SCUT Part A validation 400 ảnh: imgsz 960/conf 0,05, MAE 7,07, recall 68,9%, mAP50–95 0,272, detector 17,04 FPS (~58,7 ms/inference) trên CPU. Fine-tune epoch 1 kém baseline; checkpoint local còn để resume/đánh giá, chưa thay model. Phase 1 audit: [head_person_phase1_audit.md](../results/head_person_phase1_audit.md). |
-| Dữ liệu head và đánh giá detector | Có tập hai lớp cục bộ | Tập Open Images CC BY 2.0 đã lọc class intersection: train 1.858 ảnh/5.533 head/4.743 person; val 815 ảnh/1.942 head/1.553 person. Phần chuẩn bị ở `training/prepare_openimages_head_person.py`; dữ liệu nằm trong `.codex-build/` bị ignore. SCUT Part A validation đã dùng để chọn ngưỡng; test A/B còn chờ checkpoint cuối. |
+| API và bảo vệ luồng | Đã kiểm tra | API smoke trên DB dùng tạm: dashboard ẩn danh 401, giáo viên hợp lệ 200, quan sát camera thiếu Bearer 401, QR thiếu xác thực 401. Bộ test repo hiện có: 68/68 qua `python -m unittest discover -s tests -q`, bao gồm độc lập tracker/count filter và phục hồi track sau khoảng che ngắn. |
+| Detector đầu/người | YOLO26n hai lớp; baseline được giữ | `models/yolo26n-head-person.pt`, class 0=head, class 1=person, một lần predict mỗi frame. Hai tracker và count filter độc lập trong video demo và SMART ROOM. Baseline và checkpoint fine-tuned epoch 1 được so sánh trên cùng holdout Open Images gồm 100 ảnh, mỗi ảnh có 4 hoặc 5 person. Candidate tăng Person mAP50 nhưng giảm Head mAP50; exact-count accuracy và MAE của cả hai lớp xấu hơn, nên không đổi default. Kết quả chi tiết: [phase2_benchmark.md](../results/phase2_benchmark.md). |
+| Dữ liệu head và đánh giá detector | Có holdout Person độc lập nhỏ | Holdout là 100 ảnh tĩnh từ Open Images official test (50 ảnh có 4 person, 50 ảnh có 5), 405 Head và 450 Person boxes; ảnh được lọc theo metadata CC BY 2.0, annotation CC BY 4.0. Tập là public test split, tách khỏi train/val và không phải dữ liệu lớp học. A/B ở 640/conf 0,05: baseline Head P/R/mAP50 54,9/76,3/68,7%, MAE 2,16; Person 37,0/52,7/31,8%, MAE 2,47. Fine-tune Head 46,1/75,8/61,2%, MAE 2,77; Person 35,1/66,2/44,6%, MAE 4,13. Không có claim Person đạt 80%. Dataset và per-image metrics ở `.codex-build/` (ignored). |
+| Checkpoint fine-tuned | Có thể resume theo checkpoint | `best.pt`/`last.pt` local, epoch 1 đã hoàn thành; `last.pt` còn optimizer/scaler/train args và đường dẫn dataset cục bộ còn tồn tại. Chỉ kiểm tra khả năng resume, không chạy thêm training. Fine-tuned checkpoint chưa thay baseline. |
 | Nhận dạng danh tính | Chỉ từ DB cục bộ | Code chỉ ghép tên với hồ sơ đã đăng ký/duyệt trong DB. Test dùng SQLite tạm và vector tổng hợp; không có dữ liệu sinh viên thật được thêm vào DB. Vì vậy chưa có bằng chứng nhận diện danh tính thật. |
 | Hướng đầu | Pipeline có, độ đúng chưa xác nhận | Có log theo đầu và công cụ gán nhãn/đánh giá; chưa có tập video lớp độc lập để báo accuracy/macro-F1. Các thống kê pose hiện có nêu trong [pose results](../results/pose.md). |
 | Tài liệu | Markdown đang cập nhật | Ghi nhận dữ liệu và kết quả đo trong repo dưới dạng Markdown để người dùng xem. Slide, Word/PDF và ZIP đang hoãn; chỉ làm khi người dùng nói ok. |
@@ -26,12 +27,12 @@ Cập nhật: 2026-12-21 (giờ Việt Nam). Nhánh làm việc: `smart`, theo d
 
 ## Hạn chế còn mở
 
-1. Chưa có video lớp của dự án được phép sử dụng và gán nhãn độc lập; kết quả ngoài miền không chứng minh độ chính xác tại lớp.
-2. Chưa đánh giá YOLO26n hai lớp độc lập trên tập test phù hợp với lớp học, ở nhiều độ phân giải/điều kiện sáng.
+1. Chưa có video lớp của dự án được phép sử dụng và gán nhãn độc lập; kết quả Open Images không chứng minh độ chính xác camera trong lớp.
+2. Holdout nhỏ, ảnh tĩnh và được chọn cân bằng theo số person 4/5; cần benchmark bổ sung trên cảnh/ánh sáng lớp học được phép dùng.
 3. Chưa đo accuracy/macro-F1 của hướng đầu trong camera mục tiêu.
 4. Chưa kiểm tra end-to-end Camo, điện thoại và camera lớp trong cùng buổi.
 5. Không thêm ảnh, video, embedding hoặc danh tính sinh viên thật vào Git. Nguồn dataset có hạn chế sử dụng cần được ghi trong [data/README.md](../data/README.md) và [model_sources.md](model_sources.md).
-6. Checkpoint CrowdHuman bị giới hạn nghiên cứu/giáo dục phi thương mại theo model card; chưa đưa weights vào Git. Cần giữ attribution và điều kiện AGPL khi phân phối source/app.
+6. Checkpoint/model CrowdHuman bị giới hạn nghiên cứu/giáo dục phi thương mại theo model card; chưa đưa weights vào Git. Cần giữ attribution và điều kiện AGPL khi phân phối source/app.
 
 ## Nhánh và đồng bộ
 

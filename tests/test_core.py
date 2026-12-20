@@ -54,6 +54,8 @@ class TemporalCountTests(unittest.TestCase):
     def test_head_and_person_trackers_keep_independent_ids_and_counts(self):
         head_tracker = PersonTracker()
         person_tracker = PersonTracker()
+        head_filter = TemporalCountFilter()
+        person_filter = TemporalCountFilter()
         head_box = ((20, 20, 40, 40), .9)
         person_box = ((10, 5, 55, 100), .8)
         head_track = head_tracker.update([head_box], 1.0)[0]
@@ -63,6 +65,11 @@ class TemporalCountTests(unittest.TestCase):
         head_tracker.update([], 1.1)
         still_person = person_tracker.update([person_box], 1.1)
         self.assertTrue(still_person[0]["detected"])
+        self.assertEqual(head_filter.update(2), 2)
+        self.assertEqual(person_filter.update(5), 5)
+        head_filter.reset()
+        self.assertEqual(list(head_filter.counts), [])
+        self.assertEqual(list(person_filter.counts), [5])
 
     def test_occluded_head_keeps_track_id_after_short_gap(self):
         tracker = PersonTracker()

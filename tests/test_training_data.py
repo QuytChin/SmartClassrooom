@@ -97,9 +97,45 @@ class OpenImagesPreparationTests(unittest.TestCase):
                 writer.writerows(rows)
             summary = prepare_split(annotations, source, root / "out", "train")
             labels = (root / "out/labels/train/both.txt").read_text(encoding="utf-8").splitlines()
-            self.assertEqual(summary, {"images": 1, "head_boxes": 1, "person_boxes": 1})
+            self.assertEqual(summary["images"], 1)
+            self.assertEqual(summary["head_boxes"], 1)
+            self.assertEqual(summary["person_boxes"], 1)
             self.assertEqual([line.split()[0] for line in labels], ["0", "1"])
             self.assertFalse((root / "out/images/train/head-only.jpg").exists())
+
+    def test_group_or_depiction_excludes_whole_image_but_occluded_boxes_are_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            image_dir = source / "images/train"
+            image_dir.mkdir(parents=True)
+            for image_id in ("clean", "group", "depiction"):
+                (image_dir / f"{image_id}.jpg").write_bytes(b"fixture")
+            fields = ["ImageID", "LabelName", "IsGroupOf", "IsDepiction", "IsOccluded",
+                      "IsTruncated", "XMin", "YMin", "XMax", "YMax"]
+            rows = [
+                ["clean", "/m/04hgtk", "0", "0", "1", "0", ".1", ".1", ".2", ".2"],
+                ["clean", "/m/01g317", "0", "0", "0", "1", ".1", ".1", ".8", ".9"],
+                ["group", "/m/04hgtk", "0", "0", "0", "0", ".1", ".1", ".2", ".2"],
+                ["group", "/m/01g317", "1", "0", "1", "0", ".1", ".1", ".8", ".9"],
+                ["depiction", "/m/04hgtk", "0", "1", "0", "0", ".1", ".1", ".2", ".2"],
+                ["depiction", "/m/01g317", "0", "0", "0", "0", ".1", ".1", ".8", ".9"],
+            ]
+            annotations = root / "ann.csv"
+            with annotations.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(fields)
+                writer.writerows(rows)
+            summary = prepare_split(annotations, source, root / "out", "train")
+            self.assertEqual(summary["images"], 1)
+            self.assertEqual(summary["head_boxes"], 1)
+            self.assertEqual(summary["person_boxes"], 1)
+            self.assertEqual(summary["occluded_boxes_retained"], 1)
+            self.assertEqual(summary["truncated_boxes_retained"], 1)
+            self.assertEqual(summary["excluded_group_or_depiction_images"], 2)
+            self.assertTrue((root / "out/images/train/clean.jpg").is_file())
+            self.assertFalse((root / "out/images/train/group.jpg").exists())
+            self.assertFalse((root / "out/images/train/depiction.jpg").exists())
 
 
 class UcoLaeoPreparationTests(unittest.TestCase):
