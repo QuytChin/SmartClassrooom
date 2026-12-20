@@ -6,8 +6,12 @@ from io import BytesIO
 from pathlib import Path
 from PIL import Image
 
-from prepare_scut_head import EXPECTED_SHA256 as PART_A_SHA256
-from prepare_scut_head import convert_annotation, digest
+try:  # Support both `python training/script.py` and package imports in tests.
+    from .prepare_scut_head import EXPECTED_SHA256 as PART_A_SHA256
+    from .prepare_scut_head import convert_annotation, digest
+except ImportError:
+    from prepare_scut_head import EXPECTED_SHA256 as PART_A_SHA256
+    from prepare_scut_head import convert_annotation, digest
 
 PART_B_SHA256 = "02afedc58065aca9cb5f28333963a818e37564d75d8420f9bcb94d1e6c340a98"
 PART_B_PREFIX = "SCUT_HEAD_Part_B/"

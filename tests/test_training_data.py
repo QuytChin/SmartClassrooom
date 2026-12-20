@@ -4,10 +4,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 from demo_lop_hoc import PersonDetector
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
 from training.prepare_openimages_head import convert_boxes, read_head_boxes
 from training.prepare_ucolaeo_head import parse_head_annotations, yolo_lines
+from training.prepare_scut_head_combined import copy_ucolaeo
 
 
 class HollywoodHeadsPreparationTests(unittest.TestCase):
@@ -81,6 +84,23 @@ class UcoLaeoPreparationTests(unittest.TestCase):
 
     def test_clips_and_normalizes_boxes(self):
         self.assertEqual(yolo_lines([(-5, 10, 25, 20)], 100, 100), ["0 0.1250000 0.1500000 0.2500000 0.1000000"])
+
+    def test_combiner_samples_video_frames_at_requested_stride(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            output = Path(directory) / "combined"
+            for split in ("train", "val"):
+                image_dir = root / "images" / split
+                label_dir = root / "labels" / split
+                image_dir.mkdir(parents=True)
+                label_dir.mkdir(parents=True)
+                for index in range(6):
+                    stem = f"U_got01_{index:06d}"
+                    Image.new("RGB", (10, 10)).save(image_dir / f"{stem}.jpg")
+                    (label_dir / f"{stem}.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+            counts = copy_ucolaeo(root, output, frame_stride=2)
+            self.assertEqual(counts["U_train"], {"images": 3, "boxes": 3, "frame_stride": 2})
+            self.assertEqual(counts["U_val"], {"images": 3, "boxes": 3, "frame_stride": 2})
 
 
 class DetectorCheckpointPathTests(unittest.TestCase):
