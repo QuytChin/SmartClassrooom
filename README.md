@@ -70,8 +70,9 @@ Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một ngườ
 - Kết quả đối chứng người trên video MOT17-09: [results/mot17_09.md](results/mot17_09.md). Đây là cảnh ngoài trời.
 - Audit trạng thái tiêu chí: [results/final_acceptance_audit.md](results/final_acceptance_audit.md).
 - Bảng theo dõi agents: [tools/README.md](tools/README.md); trạng thái được worker cập nhật thủ công.
-- Hướng đầu chưa được hiệu chuẩn theo camera/bảng và chưa đánh giá; coi là không xác định.
-- [Đối chứng EfficientDet Lite2 và YOLO11n-head](results/person_comparison.md) đã chạy được với MediaPipe. Cần nhãn số người nhìn thấy để so độ chính xác.
+- Hướng đầu chưa có accuracy/macro-F1 trên nhãn hướng. Độ phủ ghép mặt thấp trên SCUT, xem `results/pose.md`.
+- Đối chứng person dùng YOLO11 COCO person và EfficientDet Lite2 trên MOT17-09, xem [kết quả](results/mot17_09.md). Đây là phố ngoài trời, không thay thế video lớp.
+- Hiện có code và báo cáo phân tích Markdown. Slide, DOCX/PDF và ZIP được hoãn theo chỉ đạo hiện tại của người dùng.
 - Không suy luận sự tập trung, cảm xúc, ý định hoặc danh tính.
 
 Tiến độ và blocker được ghi trong [docs/project_status.md](docs/project_status.md). Quy trình đánh giá xem [docs/evaluation_protocol.md](docs/evaluation_protocol.md) và [docs/labeling_protocol.md](docs/labeling_protocol.md).

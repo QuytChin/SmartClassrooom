@@ -1,29 +1,32 @@
 # Rà soát code song song
 
-Đọc code hiện tại. Không sửa source.
+Đối chiếu source hiện tại sau khi sửa evaluator và tích hợp ROI, pose, đối chứng người.
 
-## Phát hiện
+## Đã sửa
 
-### Cao: so sánh head count như person count
+- MOT dùng YOLO11n COCO class person cùng EfficientDet Lite2 person trên cùng video/nhãn. YOLO11n-head vẫn nằm ở benchmark đầu riêng, không tham gia so người.
+- Evaluator loại hàng chưa có số frame, loại nhãn ambiguous, từ chối frame trùng, target khác, region khác và timestamp lệch quá 0,00051 giây.
+- Công cụ gán nhãn ghi frame 1 tại timestamp 0 giây, khoảng bất định hợp lệ, điều kiện, target, ROI và session. Esc tạo tập nhãn ngắn hơn video, metric sẽ báo rõ số nhãn thiếu dự đoán. Nếu CSV có `annotation_status=incomplete`, evaluator từ chối.
+- App, labeler và evaluator chia sẻ cùng region. Profile pose không áp dụng khi độ phân giải không khớp.
 
-`evaluation/compare_detectors.py:31-67` nhận nhãn `target=visible_people`, nhưng nhánh YOLO dùng `PersonDetector("11n-head.pt")`, model chỉ trả box đầu. Với người nhìn thấy nhưng đầu ngoài khung hoặc bị che, YOLO sẽ bỏ trong khi EfficientDet được chấm theo thân/người. Bảng kết quả vì vậy không phải so sánh hai mô hình cùng một đối tượng. Sửa bằng cách yêu cầu nhãn count đầu để so riêng head detector, hoặc bổ sung YOLO person detector có cùng metric người. Đổi tên cột kết quả theo đúng target trước khi dùng kết quả MOT17.
+## Giới hạn còn lại
 
-### Trung bình: timestamp trùng do làm tròn
+### Hiệu chuẩn hướng không nhận diện lại camera hoặc vị trí
 
-`evaluation/compare_detectors.py:47-61` tạo timestamp đến 0,001 giây. `evaluation/evaluate_counts.py:49-51` coi chênh trên 0,002 giây là lỗi. Ở trên 500 FPS, hai frame kề nhau có thể có timestamp sau làm tròn trong cùng bucket 0,001 giây. Giữ timestamp độ chính xác đầy đủ trong CSV, hoặc ghép/kiểm tra timestamp theo frame và FPS đã xác thực.
+`orientation.load_profile` chỉ kiểm tra vector, biên góc và kích thước ảnh. Profile chưa có camera ID, vị trí/góc camera, vùng quan sát, lật ảnh hoặc fingerprint phiên hiệu chuẩn. Hai camera khác nhau ở cùng độ phân giải vẫn có thể nạp cùng profile. Hạn chế profile vào đúng webcam/vị trí đã đo, lưu cấu hình nguồn và yêu cầu hiệu chuẩn lại khi thay vị trí. Hướng vẫn chưa được đánh giá bằng nhãn lớp.
 
-### Trung bình: nhãn mơ hồ phải có khoảng hợp lệ
+### Độ phủ mặt thấp trên ảnh đông
 
-`evaluation/label_video.py:67-75` chấp nhận khoảng đảo như `14-12` khi nhập tay nhưng ghi cờ mơ hồ. Evaluator bỏ qua hàng này, vì vậy không hỏng metric chính, nhưng artifact ground truth không hợp lệ và gây hiểu nhầm. Chuẩn hóa min/max trước khi ghi hoặc từ chối khoảng đảo.
+Trên 400 ảnh SCUT validation, với tối đa tám crop đầu lớn nhất mỗi ảnh, ghép được 0/11.821 đầu ở ngưỡng mặt 48 px và 4/11.821 ở 24 px. Xem `results/pose.md`. Không diễn giải nhóm hướng trong lớp học từ phép đo này.
 
-### Trung bình: profile hiệu chuẩn không ràng buộc tới camera
+### Đối chứng person chỉ đại diện một clip
 
-`orientation.py:72-95,124-156` xác thực kích thước ảnh và góc, nhưng không có mã camera, ROI, trạng thái lật, focal/crop hay hash clip hiệu chuẩn. Hai camera khác nhau cùng độ phân giải có thể nạp cùng profile và đưa ra nhãn sai mà không báo. Ghi fingerprint cấu hình nguồn và từ chối khi không khớp; hiện chỉ nên dùng profile cho camera cố định đã hiệu chuẩn.
+`results/mot17_09.md` dùng 18 mốc của một clip ngoài trời. Nó kiểm tra được nhánh person chạy cùng nhãn, nhưng không đại diện camera lớp học. Ngưỡng 0,25 chưa được tune trên validation MOT riêng. Không dùng số đó làm benchmark cuối cho lớp.
 
-### Thấp: dừng gán nhãn không ghi rõ trạng thái hoàn tất
+### Gán nhãn có thể dừng trước cuối clip
 
-`evaluation/label_video.py:67-69` nhấn Esc tạo CSV có tiền tố hợp lệ nhưng không đánh dấu session incomplete. Người dùng có thể nhầm clip đã gán hết. Ghi manifest riêng với trạng thái complete/incomplete hoặc thêm cột trạng thái phiên.
+Labeler ghi từng hàng ngay khi nhập. Esc giữ lại các hàng đã gán và thêm `annotation_status=incomplete`; evaluator từ chối toàn bộ phiên đó. Khi đọc hết clip, labeler ghi marker `complete` không có frame; evaluator bỏ qua marker này. Các test tương ứng nằm trong `tests/test_labels.py`.
 
-## Đã xem qua
+## Bằng chứng
 
-Đã kiểm tra cách lọc nhãn mơ hồ, khớp frame, đối chiếu ROI, kiểm tra vùng unique trong orientation, và cơ chế CSV không ghi đè. Các luồng này nhìn chung nhất quán với schema hiện tại.
+Suite gần nhất: `python -m unittest discover -v`, 15 test đạt. Test bao gồm ghép/loại frame, vùng ROI, frame mơ hồ, marker phiên complete/incomplete, độ lệch timestamp, smoothing và quy tắc hướng. Kết quả smoke test và giới hạn thực nghiệm vẫn phải được đọc riêng; test không xác nhận độ chính xác trong lớp.
