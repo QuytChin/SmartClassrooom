@@ -1,5 +1,4 @@
-# Uses the current MediaPipe Tasks Face Landmarker API (not legacy mp.solutions).
-mediapipe>=0.10.31
-opencv-contrib-python>=4.10
-ultralytics>=8.3
-huggingface-hub>=0.25
+# Core demo dependencies; Python 3.12 tested.
+opencv-contrib-python>=4.10,<5
+ultralytics>=8.3,<9
+huggingface-hub>=0.25,<1

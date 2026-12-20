@@ -1,17 +1,17 @@
-"""Demo đếm người trong camera và quét toàn thân trong ảnh lớp học.
+"""Đếm vùng đầu trong webcam/video cục bộ và xuất thống kê tổng hợp.
 
 Cài thư viện: python -m pip install -r requirements_demo.txt
 Chạy:          python demo_lop_hoc.py
 Phím c:        chuyển camera (chọn camera ảo Camo)
 Phím f:        bật/tắt toàn màn hình
 Phím +/-:      phóng to/thu nhỏ khung camera (chế độ cửa sổ)
-Phím q/esc:    kết thúc phiên và lưu thống kê vào classroom_count_stats.csv
+Phím q/esc:    kết thúc phiên; CSV tổng hợp và log theo frame ở outputs/
 
-Chương trình đếm đầu người và ước lượng hướng đầu, không nhận diện danh tính.
-Video được xử lý tại máy; cảnh báo chỉ hiển thị và không lưu ảnh, video hay tư thế.
-Camera dùng YOLO phát hiện đầu. Ảnh quét toàn thân và bổ sung các đầu nhỏ/xa.
+Không nhận diện danh tính hoặc suy luận sự tập trung. Hướng đầu chưa được
+hiệu chuẩn nên được trình bày là chưa xác định.
 """
 
+import argparse
 import csv
 import math
 import os
@@ -23,7 +23,6 @@ from pathlib import Path
 from tkinter import filedialog
 
 import cv2
-import mediapipe as mp
 import numpy as np
 from ultralytics import YOLO
 
@@ -47,16 +46,9 @@ CAMERA_HEIGHT = 720
 CAMERA_FPS = 30
 TRACK_MAX_MISSING_SECONDS = 1.5
 BOX_SMOOTHING_ALPHA = 0.65
-ATTENTION_CHECK_INTERVAL = 3
 COUNT_MEDIAN_WINDOW = 7
 MIN_TRACK_HITS = 4
 WINDOW_NAME = "Dem nguoi trong lop hoc"
-HEAD_TURN_THRESHOLD_DEGREES = 30
-HEAD_DOWN_THRESHOLD_DEGREES = -22
-NO_FACE_GRACE_SECONDS = 2.0
-WARNING_AFTER_SECONDS = 1.0
-INATTENTIVE_AFTER_SECONDS = 5.0
-MIN_PERSON_HEIGHT_FOR_NO_FACE_ALERT = 120
 
 
 class PersonDetector:
@@ -264,171 +256,6 @@ class BodyDetector:
             if x2 - x1 >= 8 and y2 - y1 >= 8:
                 detections.append(((x1, y1, x2, y2), float(score)))
         return detections
-
-
-class HeadPoseDetector:
-    """Estimate head direction without identifying or saving faces."""
-
-    LANDMARK_INDICES = (1, 152, 33, 263, 61, 291)
-    MODEL_POINTS = np.array(
-        [
-            (0.0, 0.0, 0.0),
-            (0.0, 330.0, -65.0),
-            (-225.0, -170.0, -135.0),
-            (225.0, -170.0, -135.0),
-            (-150.0, 150.0, -125.0),
-            (150.0, 150.0, -125.0),
-        ],
-        dtype=np.float64,
-    )
-
-    def __init__(self, mediapipe):
-        model_path = Path(__file__).resolve().parent / "models" / "face_landmarker.task"
-        if not model_path.exists():
-            raise FileNotFoundError(f"Không tìm thấy mô hình hướng đầu: {model_path}")
-        options = mediapipe.tasks.vision.FaceLandmarkerOptions(
-            base_options=mediapipe.tasks.BaseOptions(model_asset_path=str(model_path)),
-            running_mode=mediapipe.tasks.vision.RunningMode.VIDEO,
-            num_faces=100,
-        )
-        self.landmarker = mediapipe.tasks.vision.FaceLandmarker.create_from_options(options)
-        self.mp = mediapipe
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.landmarker.close()
-
-    def process(self, rgb_frame, timestamp_ms):
-        height, width = rgb_frame.shape[:2]
-        image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb_frame)
-        result = self.landmarker.detect_for_video(image, timestamp_ms)
-        focal_length = float(max(width, height))
-        camera_matrix = np.array(
-            [
-                [focal_length, 0.0, width / 2.0],
-                [0.0, focal_length, height / 2.0],
-                [0.0, 0.0, 1.0],
-            ],
-            dtype=np.float64,
-        )
-        distortion = np.zeros((4, 1), dtype=np.float64)
-        faces = []
-        for landmarks in result.face_landmarks:
-            image_points = np.array(
-                [
-                    (landmarks[index].x * width, landmarks[index].y * height)
-                    for index in self.LANDMARK_INDICES
-                ],
-                dtype=np.float64,
-            )
-            ok, rotation_vector, _ = cv2.solvePnP(
-                self.MODEL_POINTS,
-                image_points,
-                camera_matrix,
-                distortion,
-                flags=cv2.SOLVEPNP_ITERATIVE,
-            )
-            if not ok:
-                continue
-            rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
-            yaw = math.degrees(
-                math.atan2(
-                    -rotation_matrix[2, 0],
-                    math.sqrt(rotation_matrix[0, 0] ** 2 + rotation_matrix[1, 0] ** 2),
-                )
-            )
-            pitch = math.degrees(
-                math.atan2(rotation_matrix[2, 1], rotation_matrix[2, 2])
-            )
-            face_x = sum(point[0] for point in image_points) / len(image_points)
-            face_y = sum(point[1] for point in image_points) / len(image_points)
-            faces.append({"center": (face_x, face_y), "yaw": yaw, "pitch": pitch})
-        return faces
-
-
-class AttentionMonitor:
-    """Raise temporary on-screen reminders for sustained head-turning or head-down."""
-
-    def __init__(self):
-        self.states = {}
-
-    def reset(self):
-        self.states.clear()
-
-    @staticmethod
-    def _face_for_person(person, faces):
-        x1, y1, x2, y2 = person["box"]
-        center_x = (x1 + x2) / 2
-        expected_y = y1 + (y2 - y1) * 0.2
-        candidates = [
-            face
-            for face in faces
-            if x1 <= face["center"][0] <= x2 and y1 <= face["center"][1] <= y2
-        ]
-        if not candidates:
-            return None
-        return min(
-            candidates,
-            key=lambda face: (
-                (face["center"][0] - center_x) ** 2
-                + (face["center"][1] - expected_y) ** 2
-            ),
-        )
-
-    def update(self, people, faces, now):
-        alerts = {}
-        visible_ids = set()
-        for person in people:
-            person_id = person["id"]
-            visible_ids.add(person_id)
-            state = self.states.setdefault(
-                person_id,
-                {"bad_since": None, "face_missing_since": None, "last_seen": now},
-            )
-            state["last_seen"] = now
-            face = self._face_for_person(person, faces)
-            reason = None
-            bad_since = None
-            if face is not None:
-                state["face_missing_since"] = None
-                if abs(face["yaw"]) > HEAD_TURN_THRESHOLD_DEGREES:
-                    reason = "QUAY SANG BEN"
-                elif face["pitch"] < HEAD_DOWN_THRESHOLD_DEGREES:
-                    reason = "CUI MAT"
-                if reason is not None:
-                    if state["bad_since"] is None:
-                        state["bad_since"] = now
-                    bad_since = state["bad_since"]
-                else:
-                    state["bad_since"] = None
-            else:
-                state["bad_since"] = None
-                person_height = person["box"][3] - person["box"][1]
-                if person_height >= MIN_PERSON_HEIGHT_FOR_NO_FACE_ALERT:
-                    if state["face_missing_since"] is None:
-                        state["face_missing_since"] = now
-                    if now - state["face_missing_since"] >= NO_FACE_GRACE_SECONDS:
-                        reason = "QUAY LUNG / KHONG THAY MAT"
-                        bad_since = state["face_missing_since"] + NO_FACE_GRACE_SECONDS
-                else:
-                    state["face_missing_since"] = None
-
-            if reason is not None and bad_since is not None:
-                duration = now - bad_since
-                if duration >= WARNING_AFTER_SECONDS:
-                    prefix = (
-                        "MAT TAP TRUNG"
-                        if duration >= INATTENTIVE_AFTER_SECONDS
-                        else "NHAC NHO"
-                    )
-                    alerts[person_id] = f"{prefix}: {reason}"
-
-        for person_id, state in list(self.states.items()):
-            if person_id not in visible_ids and now - state["last_seen"] > TRACK_MAX_MISSING_SECONDS:
-                del self.states[person_id]
-        return alerts
 
 
 class PersonTracker:
@@ -819,8 +646,8 @@ def draw_mode_button(frame, label, button_rects, action_name, x2_offset):
     button_rects[action_name] = (x1, y1, x2, y2)
 
 
-def save_session(stats, started_at, duration_seconds):
-    path = Path(r"D:\Xulyanhso\CuoiKy") / "classroom_count_stats.csv"
+def save_session(stats, started_at, duration_seconds, output_path=None):
+    path = Path(output_path or (Path(__file__).resolve().parent / "outputs" / "classroom_count_stats.csv"))
     path.parent.mkdir(parents=True, exist_ok=True)
     exists = path.exists()
     fields = ["thoi_diem", "thoi_luong_phut", "so_nguoi_trung_binh",
@@ -841,12 +668,39 @@ def save_session(stats, started_at, duration_seconds):
     return path
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Đếm vùng đầu trong webcam hoặc video cục bộ.")
+    parser.add_argument("--source", default="camera", help="camera, chỉ số camera, hoặc đường dẫn video")
+    parser.add_argument("--model", default="v8s-head.pt", help="Tên file weights trong models/")
+    parser.add_argument("--confidence", type=float, default=HEAD_SCORE_THRESHOLD)
+    parser.add_argument("--output", default="outputs/classroom_count_stats.csv")
+    parser.add_argument("--frame-log", default="outputs/frame_counts.csv")
+    parser.add_argument("--no-mirror", action="store_true", help="Không lật ảnh webcam")
+    parser.add_argument("--headless", action="store_true", help="Chạy video không mở cửa sổ, phù hợp benchmark")
+    return parser.parse_args()
+
+
 def main():
+    args = parse_args()
+    if not 0.01 <= args.confidence <= 0.99:
+        raise SystemExit("--confidence cần nằm trong khoảng 0.01–0.99")
     # Load the model before opening cameras so setup errors don't lock them.
-    person_detector = PersonDetector()
-    camera, camera_index = find_next_camera(-1)
-    head_pose_detector = HeadPoseDetector(mp) if camera is not None else None
-    mode = "camera" if camera is not None else "image"
+    person_detector = PersonDetector(args.model)
+    is_camera = args.source == "camera" or args.source.isdigit()
+    camera_index = int(args.source) if args.source.isdigit() else None
+    camera = open_camera(camera_index) if camera_index is not None else (open_camera(0) if args.source == "camera" else None)
+    if not is_camera:
+        camera = cv2.VideoCapture(args.source)
+        if not camera.isOpened():
+            camera.release()
+            raise SystemExit(f"Không mở được video: {args.source}")
+    mode = "camera" if is_camera else "video"
+    if is_camera and camera is None:
+        camera, camera_index = find_next_camera(-1)
+    if camera is None:
+        raise SystemExit("Không tìm thấy camera. Thử --source 0 hoặc mở video bằng --source <đường_dẫn>.")
+    if args.headless and mode == "camera":
+        raise SystemExit("--headless chỉ hỗ trợ video file; camera trực tiếp cần cửa sổ để kết thúc an toàn.")
     image_frame = None
     image_name = ""
     body_detector_holder = {"value": None}
@@ -855,8 +709,6 @@ def main():
     stats = {"person_total": 0, "person_max": 0, "frame_count": 0}
     tracker = PersonTracker()
     count_filter = TemporalCountFilter()
-    attention_monitor = AttentionMonitor()
-    latest_faces = []
     started_clock = time.monotonic()
     started_at = datetime.now()
     previous_timestamp_ms = 0
@@ -882,21 +734,32 @@ def main():
                 pending_action["value"] = action_name
                 break
 
+    frame_log_path = Path(args.frame_log)
+    frame_log_path.parent.mkdir(parents=True, exist_ok=True)
+    frame_log = frame_log_path.open("w", newline="", encoding="utf-8")
+    frame_writer = csv.DictWriter(frame_log, fieldnames=["frame", "timestamp_seconds", "detected_count", "smoothed_count", "inference_ms"])
+    frame_writer.writeheader()
+    source_frame_index = 0
+    source_fps = camera.get(cv2.CAP_PROP_FPS)
+    if source_fps <= 1:
+        source_fps = CAMERA_FPS
     try:
         with person_detector as detector:
-            cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
-            cv2.setWindowProperty(
-                WINDOW_NAME, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN
-            )
-            cv2.setMouseCallback(WINDOW_NAME, mouse_callback)
+            if not args.headless:
+                cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
+                cv2.setWindowProperty(
+                    WINDOW_NAME, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN
+                )
+                cv2.setMouseCallback(WINDOW_NAME, mouse_callback)
             while True:
-                if mode == "camera":
+                if mode in ("camera", "video"):
                     ok, frame = camera.read()
                     if not ok:
-                        print("Không đọc được hình từ webcam.")
+                        print("Luồng camera/video đã kết thúc hoặc không đọc được frame.")
                         break
 
-                    frame = cv2.flip(frame, 1)
+                    if mode == "camera" and not args.no_mirror:
+                        frame = cv2.flip(frame, 1)
                     height, width = frame.shape[:2]
                     now = time.monotonic()
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -905,7 +768,10 @@ def main():
                         int((now - started_clock) * 1000),
                     )
                     previous_timestamp_ms = timestamp_ms
-                    person_detections = detector.process(rgb)
+                    inference_started = time.perf_counter()
+                    person_detections = detector.process(rgb, confidence=args.confidence)
+                    inference_ms = (time.perf_counter() - inference_started) * 1000
+                    source_frame_index += 1
                     tracked_people = tracker.update(person_detections, now)
                     visible_people = [
                         person for person in tracked_people if person["detected"]
@@ -925,11 +791,15 @@ def main():
                     stats["frame_count"] += 1
                     stats["person_total"] += person_count
                     stats["person_max"] = max(stats["person_max"], person_count)
-                    if (stats["frame_count"] - 1) % ATTENTION_CHECK_INTERVAL == 0:
-                        latest_faces = head_pose_detector.process(rgb, timestamp_ms)
-                    attention_alerts = attention_monitor.update(
-                        confirmed_people, latest_faces, now
-                    )
+                    frame_writer.writerow({
+                        "frame": source_frame_index,
+                        "timestamp_seconds": round(source_frame_index / source_fps, 3),
+                        "detected_count": len(person_detections),
+                        "smoothed_count": person_count,
+                        "inference_ms": round(inference_ms, 3),
+                    })
+                    if args.headless:
+                        continue
 
                     for person in confirmed_people:
                         x1, y1, x2, y2 = (int(value) for value in person["box"])
@@ -961,8 +831,8 @@ def main():
                     draw_text(
                         frame,
                         (
-                            f"Phat hien: {len(visible_people)} | "
-                            f"Canh bao huong dau: {len(attention_alerts)}"
+                            f"Phat hien truc tiep: {len(visible_people)} | "
+                            "Huong: chua hieu chuan"
                         ),
                         (24, 121),
                     )
@@ -971,7 +841,8 @@ def main():
                         f"Thoi gian: {int(elapsed // 60):02d}:{int(elapsed % 60):02d}",
                         (24, 146),
                     )
-                    draw_text(frame, f"Camera dang dung: {camera_index}", (24, 171))
+                    source_label = str(camera_index) if mode == "camera" else Path(args.source).name
+                    draw_text(frame, f"Nguon: {source_label}", (24, 171))
                     draw_text(
                         frame,
                         "F: toan man hinh | +/-: doi co | C: camera | Q/ESC: thoat",
@@ -994,8 +865,10 @@ def main():
                 display_shape["width"] = width
                 display_shape["height"] = height
                 button_rects.clear()
-                if mode == "camera":
+                if mode in ("camera", "video"):
                     draw_mode_button(frame, "NAP ANH", button_rects, "open_image", 18)
+                    if mode == "video":
+                        draw_mode_button(frame, "CAMERA", button_rects, "camera", 206)
                 else:
                     draw_mode_button(frame, "NAP ANH", button_rects, "open_image", 18)
                     draw_mode_button(frame, "CAMERA", button_rects, "camera", 206)
@@ -1019,10 +892,12 @@ def main():
                         except ValueError as error:
                             print(error)
                 elif action == "camera":
-                    if camera is None:
+                    if not is_camera:
+                        camera.release()
                         camera, camera_index = find_next_camera(-1)
-                        if camera is not None:
-                            head_pose_detector = HeadPoseDetector(mp)
+                        is_camera = True
+                    elif camera is None:
+                        camera, camera_index = find_next_camera(-1)
                     if camera is not None:
                         mode = "camera"
                         cv2.setWindowProperty(
@@ -1042,11 +917,9 @@ def main():
                             )
                         tracker.reset()
                         count_filter.reset()
-                        attention_monitor.reset()
-                        latest_faces = []
                     else:
                         print("Không tìm thấy camera trong các chỉ số 0-5.")
-                if key in (ord("f"), ord("F")) and mode == "camera":
+                if key in (ord("f"), ord("F")) and mode in ("camera", "video"):
                     fullscreen = not fullscreen
                     window_mode = (
                         cv2.WINDOW_FULLSCREEN if fullscreen else cv2.WINDOW_NORMAL
@@ -1058,11 +931,11 @@ def main():
                     )
                     if not fullscreen:
                         resize_camera_window(width, height, preview_scale)
-                elif key in (ord("+"), ord("=")) and mode == "camera":
+                elif key in (ord("+"), ord("=")) and mode in ("camera", "video"):
                     preview_scale = min(1.5, preview_scale * 1.1)
                     if not fullscreen:
                         resize_camera_window(width, height, preview_scale)
-                elif key in (ord("-"), ord("_")) and mode == "camera":
+                elif key in (ord("-"), ord("_")) and mode in ("camera", "video"):
                     preview_scale = max(0.4, preview_scale / 1.1)
                     if not fullscreen:
                         resize_camera_window(width, height, preview_scale)
@@ -1077,8 +950,6 @@ def main():
                             camera.release()
                         camera = next_camera
                         camera_index = next_index
-                        if head_pose_detector is None:
-                            head_pose_detector = HeadPoseDetector(mp)
                         mode = "camera"
                         cv2.setWindowProperty(
                             WINDOW_NAME,
@@ -1097,8 +968,6 @@ def main():
                             )
                         tracker.reset()
                         count_filter.reset()
-                        attention_monitor.reset()
-                        latest_faces = []
                         print(f"Đã chuyển sang camera {camera_index}.")
                 elif key in (ord("i"), ord("I")):
                     path = choose_image_file()
@@ -1117,14 +986,13 @@ def main():
                 elif key in (ord("q"), 27):
                     break
     finally:
+        frame_log.close()
         if camera is not None:
             camera.release()
-        if head_pose_detector is not None:
-            head_pose_detector.landmarker.close()
         cv2.destroyAllWindows()
 
     duration = time.monotonic() - started_clock
-    path = save_session(stats, started_at, duration)
+    path = save_session(stats, started_at, duration, args.output)
     print(f"Da luu thong ke cua phien vao: {path}")
 
 
