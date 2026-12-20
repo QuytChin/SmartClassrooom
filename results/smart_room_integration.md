@@ -6,7 +6,7 @@ Integrated the reference SMART ROOM implementation from the `demo` branch into t
 
 ## Local checks
 
-- Automated suite: 52 tests passed on Python 3.12.10.
+- Automated suite: 61 tests passed on Python 3.12.10 (including UCO-LAEO frame parsing and stride sampling).
 - `git diff --check`: no whitespace errors after guide cleanup.
 - Database identity test uses a disposable temporary SQLite database with a synthetic 128D embedding. It checks approved-profile matching and one attendance record per session. No real student or face data was added to the application database.
 - No production/local student database existed to test against. Enroll consenting participants on the phone and approve them on the dashboard to test real names.
