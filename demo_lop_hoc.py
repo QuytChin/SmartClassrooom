@@ -433,8 +433,16 @@ class PersonTracker:
 class TemporalCountFilter:
     """Reduce short-lived count fluctuations with a rolling median."""
 
-    def __init__(self):
-        self.counts = deque(maxlen=COUNT_MEDIAN_WINDOW)
+    def __init__(self, window=COUNT_MEDIAN_WINDOW):
+        self.counts = deque(maxlen=window)
+
+    def estimate(self, raw, confirmed, method):
+        if method == "median":
+            return self.update(raw)
+        if not confirmed:
+            self.reset()
+            return 0
+        return self.update(confirmed)
 
     def update(self, count):
         self.counts.append(count)
@@ -723,6 +731,8 @@ def parse_args():
     )
     parser.add_argument("--pose", action="store_true", help="Kiểm tra mặt rõ bằng MediaPipe")
     parser.add_argument("--board-profile", help="JSON hiệu chuẩn từ orientation.py, tự bật --pose")
+    parser.add_argument("--smoothing", choices=("tracked", "median"), default="tracked")
+    parser.add_argument("--median-window", type=int, choices=(1, 3, 5, 7), default=COUNT_MEDIAN_WINDOW)
     return parser.parse_args()
 
 
@@ -783,7 +793,7 @@ def main():
     camera_signal_warning = False
     camera_properties_reported = False
     tracker = PersonTracker()
-    count_filter = TemporalCountFilter()
+    count_filter = TemporalCountFilter(args.median_window)
     started_clock = time.monotonic()
     started_at = datetime.now()
     fullscreen = True
@@ -820,6 +830,7 @@ def main():
             "roi_filter", "tiling",
             "board_count", "other_count", "unknown_count", "unknown_rate",
             "pose_status", "pose_ms", "usable_faces", "matched_faces",
+            "smoothing", "median_window", "confirmed_count",
         ],
     )
     frame_writer.writeheader()
@@ -901,7 +912,9 @@ def main():
                     groups = orientation.summarize(person_detections, faces, active_profile)
                     pose_ms = (time.perf_counter() - pose_start) * 1000
                     source_frame_index += 1
-                    tracked_people = tracker.update(person_detections, now)
+                    source_time = (now - started_clock if mode == "camera"
+                                   else (source_frame_index - 1) / source_fps)
+                    tracked_people = tracker.update(person_detections, source_time)
                     visible_people = [
                         person for person in tracked_people if person["detected"]
                     ]
@@ -912,26 +925,22 @@ def main():
                         and 0 <= tracker._center(person["box"])[0] < width
                         and 0 <= tracker._center(person["box"])[1] < height
                     ]
-                    if confirmed_people:
-                        person_count = count_filter.update(len(confirmed_people))
-                    else:
-                        count_filter.reset()
-                        person_count = 0
+                    person_count = count_filter.estimate(
+                        len(person_detections), len(confirmed_people), args.smoothing
+                    )
                     stats["frame_count"] += 1
                     stats["person_total"] += person_count
                     stats["person_max"] = max(stats["person_max"], person_count)
                     frame_writer.writerow({
                         **groups,
+                        "smoothing": args.smoothing,
+                        "median_window": args.median_window,
+                        "confirmed_count": len(confirmed_people),
                         "pose_status": pose_status,
                         "pose_ms": round(pose_ms, 3) if detect_faces else "",
                         "usable_faces": len(faces) if detect_faces else "",
                         "frame": source_frame_index,
-                        "timestamp_seconds": round(
-                            now - started_clock
-                            if mode == "camera"
-                            else (source_frame_index - 1) / source_fps,
-                            3,
-                        ),
+                        "timestamp_seconds": round(source_time, 3),
                         "detected_count": len(person_detections),
                         "smoothed_count": person_count,
                         "inference_ms": round(inference_ms, 3),
@@ -959,7 +968,7 @@ def main():
                     for face_box, _ in faces:
                         left, top, right, bottom = map(int, face_box)
                         cv2.rectangle(frame, (left, top), (right, bottom), (255, 190, 60), 1)
-                    for person in confirmed_people:
+                    for person in (confirmed_people if args.smoothing == "tracked" else visible_people):
                         x1, y1, x2, y2 = (int(value) for value in person["box"])
                         color = (
                             (0, 210, 100)

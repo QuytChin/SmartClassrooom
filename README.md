@@ -38,6 +38,10 @@ Mỗi clip có FPS cố định dùng một CSV mới. Gán nhãn trước khi x
 
 Báo cáo loại mẫu mơ hồ, tách nhóm điều kiện và dùng thứ tự log trên dòng lệnh để đánh số lượt. Chạy thêm với `--smoothed --markdown outputs/smoothed.md` để so số ước lượng. Giữ cùng clip, model và cấu hình khi so tiền xử lý. Các log cần cùng frame và timestamp. Dùng đúng một log original để có chênh lệch tổng. Kiểm tra tên clip trước khi chạy vì hai video có thể có cùng lịch frame.
 
+## Ổn định số đếm
+
+Mặc định `--smoothing tracked --median-window 7` lấy trung vị số đầu đã xác nhận và đặt lại khi số đó về 0. Dùng `--smoothing median` để lọc trực tiếp số phát hiện, kể cả các frame bằng 0. Cửa sổ nhận 1, 3, 5 hoặc 7 frame. Khi chạy video, tracker dùng thời gian theo FPS nguồn. Xem [độ trễ mô phỏng và cách đối chiếu](results/temporal_response.md).
+
 ## Hướng đầu thử nghiệm
 
 Chạy trong môi trường riêng nếu cần MediaPipe. MediaPipe 1.5.0 kéo thêm opencv-contrib-python, còn Ultralytics dùng opencv-python. Môi trường thử nghiệm có cả hai bản 5.1.0.95. Hướng dẫn cài sạch ở trên áp dụng cho luồng đếm.
