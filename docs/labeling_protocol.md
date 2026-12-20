@@ -50,7 +50,16 @@ Gán hướng độc lập với count, không suy luận sự tập trung hoặ
 - `huong_khac`: có bằng chứng hình học rõ ràng là đầu/thân quay khỏi hướng bảng.
 - `khong_xac_dinh`: thiếu mặt/keypoint, bị che, góc nghiêng khó phân biệt hoặc đầu và thân cho tín hiệu mâu thuẫn.
 
-Không dùng “không thấy mặt” làm bằng chứng cho `huong_khac`. Hướng mắt không nằm trong nhãn. Có thể gán nhãn per-frame, không giữ ID qua frame; báo accuracy/macro-F1 trên nhãn xác định và unknown rate riêng. Calibration camera/bảng và ngưỡng hướng phải chốt trên validation trước khi mở test.
+Không dùng “không thấy mặt” làm bằng chứng cho `huong_khac`. Hướng mắt không nằm trong nhãn. Dùng [label_orientation.py](../evaluation/label_orientation.py) để vẽ box riêng quanh từng đầu, rồi chọn `board` (`ve_bang`), `other` (`huong_khac`) hoặc `unknown` (`khong_xac_dinh`). Công cụ không hiển thị dự đoán. Kéo chuột để vẽ box, nhấn `1/2/3` gán nhãn cho box mới nhất, `U` xóa box mới nhất, Enter lưu frame, Esc đánh dấu phiên incomplete. Box dùng tọa độ ảnh gốc; mỗi frame đã xem sẽ được ghi, kể cả frame không có đầu.
+
+Ví dụ:
+
+```powershell
+python evaluation/label_orientation.py .\sample.mp4 outputs/orientation_gt.csv --session 1 --split val --frame-list outputs/repeat_frames.csv --region "0.1,0,0.9,1"
+python -m evaluation.evaluate_orientation outputs/orientation_gt.csv outputs/pose_instances.csv --iou 0.50 --markdown outputs/orientation_metrics.md
+```
+
+Không giữ ID qua frame. Evaluator ghép box thủ công với box model theo IoU, báo accuracy/macro-F1 cho lớp xác định, unknown và detection miss riêng. Nhãn `unknown` trong ground truth được báo riêng. Calibration camera/bảng và ngưỡng hướng phải chốt trên validation trước khi mở test. Chưa có lớp video được gán nhãn để tạo metric thực nghiệm.
 
 ## Manifest tối thiểu
 

@@ -8,7 +8,7 @@ Kiểm tra trên Python 3.12.10 ngày 20/12/2026.
 | .codex-build/core-clean | 5.1.0 | 8.4.250 | 2.16.0+cpu | pass |
 | .codex-build/pose-clean | 5.1.0 | 8.4.250 | 2.16.0 | pass |
 
-`python -m unittest discover -q` also passes all 20 tests in both `core-clean` and `pose-clean` after adding blind reannotation sampling/evaluation.
+`python -m unittest discover -q` also passes all 27 tests in both `core-clean` and `pose-clean`, including per-head orientation labels/evaluation.
 
 Môi trường core-clean được tạo mới và cài theo `requirements_demo.txt`. Video tổng hợp 8 frame chạy qua `--headless --imgsz 960`, CSV có 8 hàng, timestamp đầu bằng 0. Kết quả trên dữ liệu synthetic này chỉ xác nhận luồng phần mềm.
 

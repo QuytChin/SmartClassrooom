@@ -731,6 +731,7 @@ def parse_args():
         help="Tắt detection trên crop chồng lấp cho ảnh rộng",
     )
     parser.add_argument("--pose", action="store_true", help="Kiểm tra mặt rõ bằng MediaPipe")
+    parser.add_argument("--pose-log", help="CSV tùy chọn theo từng box đầu và nhãn pose; cần --pose")
     parser.add_argument("--board-profile", help="JSON hiệu chuẩn từ orientation.py, tự bật --pose")
     parser.add_argument("--smoothing", choices=("tracked", "median"), default="tracked")
     parser.add_argument("--median-window", type=int, choices=(1, 3, 5, 7), default=COUNT_MEDIAN_WINDOW)
@@ -750,6 +751,8 @@ def main():
             raise SystemExit(f"Lỗi hiệu chuẩn: {exc}") from None
         args.pose = True
         args.no_mirror = True
+    if args.pose_log and not args.pose:
+        raise SystemExit("--pose-log cần --pose hoặc --board-profile.")
     if not 0.01 <= args.confidence <= 0.99:
         raise SystemExit("--confidence cần nằm trong khoảng 0.01–0.99")
     if args.max_frames < 0:
@@ -825,6 +828,25 @@ def main():
     frame_log_path = Path(args.frame_log)
     frame_log_path.parent.mkdir(parents=True, exist_ok=True)
     frame_log = frame_log_path.open("w", newline="", encoding="utf-8")
+    pose_log = None
+    pose_writer = None
+    if args.pose_log:
+        pose_log_path = Path(args.pose_log)
+        if pose_log_path.resolve() in {frame_log_path.resolve(), Path(args.output).resolve()}:
+            frame_log.close()
+            raise SystemExit("--pose-log cần đường dẫn riêng với --frame-log và --output.")
+        pose_log_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            pose_log = pose_log_path.open("x", newline="", encoding="utf-8")
+        except OSError:
+            frame_log.close()
+            raise
+        pose_writer = csv.DictWriter(
+            pose_log,
+            fieldnames=["frame", "timestamp_seconds", "x1", "y1", "x2", "y2",
+                        "pose_label", "confidence", "pose_status", "region", "target"],
+        )
+        pose_writer.writeheader()
     frame_writer = csv.DictWriter(
         frame_log,
         fieldnames=[
@@ -915,11 +937,26 @@ def main():
                         if profile["size"] != [width, height]:
                             active_profile = None
                             pose_status = "size_mismatch"
-                    groups = orientation.summarize(person_detections, faces, active_profile)
+                    head_pose = orientation.classify_heads(person_detections, faces, active_profile)
+                    groups = orientation.summarize_predictions(head_pose)
                     pose_ms = (time.perf_counter() - pose_start) * 1000
                     source_frame_index += 1
                     source_time = (now - started_clock if mode == "camera"
                                    else (source_frame_index - 1) / source_fps)
+                    if pose_writer is not None:
+                        for item in head_pose:
+                            x1, y1, x2, y2 = item["box"]
+                            pose_writer.writerow({
+                                "frame": source_frame_index,
+                                "timestamp_seconds": round(source_time, 3),
+                                "x1": round(x1, 2), "y1": round(y1, 2),
+                                "x2": round(x2, 2), "y2": round(y2, 2),
+                                "pose_label": item["pose_label"],
+                                "confidence": round(item["confidence"], 6),
+                                "pose_status": pose_status,
+                                "region": str(args.region), "target": "heads",
+                            })
+                        pose_log.flush()
                     tracked_people = tracker.update(person_detections, source_time)
                     visible_people = [
                         person for person in tracked_people if person["detected"]
@@ -1196,6 +1233,8 @@ def main():
                     break
     finally:
         frame_log.close()
+        if pose_log is not None:
+            pose_log.close()
         if camera is not None:
             camera.release()
         cv2.destroyAllWindows()

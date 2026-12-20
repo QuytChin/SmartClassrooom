@@ -94,8 +94,10 @@ def load_profile(path):
     return data
 
 
-def summarize(detections, faces, profile):
-    counts = Counter()
+def classify_heads(detections, faces, profile):
+    outputs = [{"box": tuple(map(float, box)), "confidence": float(confidence),
+                "pose_label": "unknown", "matched_face": False}
+               for box, confidence in detections]
     candidates = []
     for (left, top, right, bottom), axis in faces:
         owners = []
@@ -105,20 +107,32 @@ def summarize(detections, faces, profile):
                 owners.append(idx)
         candidates.append((owners, axis))
     uses = Counter(i for owners, _ in candidates for i in owners)
-    matched = 0
     for owners, axis in candidates:
-        if len(owners) != 1 or uses[owners[0]] != 1:
+        owner = owners[0] if len(owners) == 1 and uses[owners[0]] == 1 else None
+        if owner is None:
             continue
-        matched += 1
+        outputs[owner]["matched_face"] = True
         if profile is not None:
             deviation = angle(axis, profile["axis"])
             if deviation <= profile["near"]:
-                counts["board"] += 1
+                outputs[owner]["pose_label"] = "board"
             elif deviation >= profile["far"]:
-                counts["other"] += 1
-    unknown = len(detections) - sum(counts.values())
-    return dict(matched_faces=matched, board_count=counts["board"], other_count=counts["other"],
-                unknown_count=unknown, unknown_rate=unknown/len(detections) if detections else "")
+                outputs[owner]["pose_label"] = "other"
+    return outputs
+
+
+def summarize_predictions(predictions):
+    counts = Counter(item["pose_label"] for item in predictions)
+    unknown = counts["unknown"]
+    return dict(matched_faces=sum(item["matched_face"] for item in predictions),
+                board_count=counts["board"], other_count=counts["other"],
+                unknown_count=unknown, unknown_rate=unknown/len(predictions) if predictions else "")
+
+
+def summarize(detections, faces, profile):
+    predictions = classify_heads(detections, faces, profile)
+    result = summarize_predictions(predictions)
+    return result
 
 
 def sample(path, detect):

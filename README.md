@@ -61,13 +61,18 @@ Mặc định `--smoothing tracked --median-window 7` lấy trung vị số đ�
 Chạy trong môi trường riêng nếu cần MediaPipe. MediaPipe 1.5.0 kéo thêm opencv-contrib-python, còn Ultralytics dùng opencv-python. Môi trường thử nghiệm có cả hai bản 5.1.0.95. Hướng dẫn cài sạch ở trên áp dụng cho luồng đếm.
 
 ```powershell
-python -m pip install -r requirements_pose.txt
-python demo_lop_hoc.py --source camera --pose --max-frames 90
-python orientation.py data/ve_bang.mp4 data/huong_khac.mp4 --output outputs/board.json
-python demo_lop_hoc.py --source data/test.mp4 --board-profile outputs/board.json --headless
+py -3.12 -m venv .venv-pose
+.\.venv-pose\Scripts\python.exe -m pip install -r requirements_pose.txt
+.\.venv-pose\Scripts\python.exe demo_lop_hoc.py --source camera --pose --max-frames 90
+.\.venv-pose\Scripts\python.exe orientation.py data/ve_bang.mp4 data/huong_khac.mp4 --output outputs/board.json
+.\.venv-pose\Scripts\python.exe demo_lop_hoc.py --source data/test.mp4 --board-profile outputs/board.json --headless --pose-log outputs/pose_instances.csv
+.\.venv-pose\Scripts\python.exe evaluation/label_orientation.py data/test.mp4 outputs/orientation_gt.csv --session 1 --split test
+.\.venv-pose\Scripts\python.exe -m evaluation.evaluate_orientation outputs/orientation_gt.csv outputs/pose_instances.csv --markdown outputs/orientation_metrics.md
 ```
 
 Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một người đã đồng ý, chỉ có một hướng đã gán nhãn trong suốt clip. Dùng cùng camera cố định, vị trí quan sát, độ phân giải và chiều ảnh gốc với phiên đánh giá độc lập. App tự tắt lật webcam khi nạp cấu hình. Khi đổi góc đặt hoặc khu vực ngồi cần hiệu chuẩn lại vì cùng kích thước ảnh không đảm bảo cùng góc nhìn. Xem [cách đo và giới hạn](results/pose.md).
+
+`--pose-log` xuất từng box đầu cùng nhãn board/other/unknown, không lưu ảnh, landmark hay ID. Khi thiếu profile hợp lệ hoặc không ghép được mặt duy nhất, nhãn được ghi là unknown. `label_orientation.py` mở clip cục bộ để người gán box đầu và nhãn độc lập; evaluator ghép theo IoU. Các công cụ này mới có smoke/unit test, chưa có clip lớp được gán nhãn để báo accuracy/macro-F1 thực nghiệm.
 
 ## Giới hạn hiện tại
 

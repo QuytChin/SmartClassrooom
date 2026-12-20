@@ -7,7 +7,7 @@ Cập nhật 20/12/2026. Phạm vi hiện hành là code và dữ liệu phân t
 - MOT17-09 có 18 frame gán nhãn chính thức. Kết quả so sánh YOLO11 COCO person với EfficientDet Lite2 nằm trong `mot17_09.md`. Đây là phố ngoài trời, không đại diện lớp học. Tốc độ là phép đo tuần tự không warm-up.
 - SCUT Part A có 500 ảnh test cho head count/AP và 400 ảnh validation cho ablation. Đây là ảnh tĩnh ngoài camera mục tiêu.
 - MediaPipe chạy được nhưng độ phủ mặt ghép với head detector thấp. Ở 24 px chỉ có 4/11.821 proposals và chưa có nhãn để xác minh độ đúng.
-- App, evaluator, blind sampler, công cụ gán nhãn và so agreement giữa hai lượt có code. Suite gần nhất có 20 test đạt.
+- App, evaluator, blind sampler, count/orientation labelers, pose instance log và pose evaluator có code. Suite gần nhất có 27 test đạt.
 - SCUT và MOT17 có annotation do tác giả dataset cung cấp, đáp ứng điều kiện đánh giá trên mẫu gán nhãn thủ công với giới hạn ngoài miền. Chưa có nhãn do nhóm tạo từ video camera lớp mục tiêu.
 - Clean install `requirements_demo.txt` và `requirements_pose.txt` đã chạy trong hai môi trường riêng; `pip check` đạt. GUI gán nhãn chưa được kiểm tra thao tác end-to-end.
 - Chưa có video camera lớp được người tham gia đồng ý và ground truth do nhóm tạo. Accuracy thực tế đếm lớp và metric hướng vẫn chưa đo.

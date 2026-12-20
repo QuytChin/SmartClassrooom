@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from orientation import fit, summarize
+from orientation import classify_heads, fit, summarize, summarize_predictions
 
 
 def axis(deg):
@@ -29,6 +29,17 @@ class OrientationTests(unittest.TestCase):
             self.assertEqual(row["unknown_count"], n)
             self.assertEqual(row["unknown_rate"], 1)
         self.assertEqual(summarize([], faces, self.profile)["unknown_rate"], "")
+
+    def test_per_head_labels_support_anonymous_pose_log(self):
+        detections = [self.head, ((100, 0, 200, 110), .8)]
+        faces = [(self.face, axis(0))]
+        predictions = classify_heads(detections, faces, self.profile)
+        self.assertEqual([row["pose_label"] for row in predictions], ["board", "unknown"])
+        self.assertEqual(predictions[0]["box"], tuple(map(float, self.head[0])))
+        self.assertEqual(summarize_predictions(predictions), {
+            "matched_faces": 1, "board_count": 1, "other_count": 0,
+            "unknown_count": 1, "unknown_rate": .5,
+        })
 
     def test_overlapping_calibration_rejected(self):
         with self.assertRaises(ValueError):

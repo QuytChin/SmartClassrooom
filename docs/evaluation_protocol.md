@@ -16,7 +16,7 @@ Chạy từng cấu hình trên đúng cùng frame và nhãn: `original`, Gaussi
 
 ## Hướng đầu
 
-Chưa có hiệu chuẩn camera/bảng và nhãn hướng. Không hiển thị phân loại hướng như kết quả đã đo. Khi có dữ liệu được đồng ý, định nghĩa nhãn quan sát được (về bảng / hướng khác / không xác định), gán nhãn độc lập theo frame, hiệu chỉnh ngưỡng trên validation, báo accuracy, macro-F1 và unknown rate trên test giữ riêng. Không lưu danh tính hoặc liên kết track qua phiên.
+Có tool gán nhãn per-head (`evaluation/label_orientation.py`), per-head prediction log (`--pose-log`) và evaluator `evaluation/evaluate_orientation.py`. Evaluator ghép box thủ công với box dự đoán theo IoU, tính accuracy/macro-F1 cho `board`/`other` trên GT xác định; dự đoán unknown tính là lỗi; GT unknown, model unknown rate, missed heads và unmatched predictions báo riêng. Chưa có nhãn hướng thực tế, nên hiện chưa có accuracy/macro-F1 đo được. Calibration camera/bảng và ngưỡng phải chốt trên validation trước khi mở test. Không lưu danh tính hoặc liên kết track qua phiên.
 
 ## Kết quả hiện có
 
