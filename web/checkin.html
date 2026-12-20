@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SMART ROOM — Check-in Khuôn Mặt</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      background: #ffffff;
+      color: #111827;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px 16px 32px;
+    }
+    .diag-bar {
+      width: 100%;
+      max-width: 360px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: #f3f4f6;
+      color: #4b5563;
+    }
+    .pill.ok { background: #d1fae5; color: #065f46; }
+    .pill.err { background: #fee2e2; color: #991b1b; }
+    .pill.warn { background: #fef3c7; color: #92400e; }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      background: #f3f4f6;
+      padding: 4px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #6b7280;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #ffffff;
+      color: #111827;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+    }
+    .form-box {
+      width: 100%;
+      max-width: 340px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .input {
+      width: 100%;
+      padding: 11px 14px;
+      border: 1.5px solid #d1d5db;
+      border-radius: 12px;
+      font-size: 15px;
+      outline: none;
+    }
+    .input:focus { border-color: #2563eb; }
+    .circle-stage {
+      position: relative;
+      width: 270px;
+      height: 270px;
+      margin: 8px auto 18px;
+    }
+    .ring-svg {
+      position: absolute;
+      inset: -6px;
+      width: 282px;
+      height: 282px;
+      transform: rotate(-90deg);
+      pointer-events: none;
+    }
+    .ring-bg { fill: none; stroke: #e5e7eb; stroke-width: 5; }
+    .ring-prog {
+      fill: none;
+      stroke: #10b981;
+      stroke-width: 5;
+      stroke-linecap: round;
+      stroke-dasharray: 848;
+      stroke-dashoffset: 848;
+      transition: stroke-dashoffset .18s ease, stroke .2s ease;
+    }
+    .circle-cam {
+      position: relative;
+      width: 270px;
+      height: 270px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: #52525b;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .silhouette {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .guide-text {
+      max-width: 320px;
+      text-align: center;
+      font-size: 19px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: #111827;
+      min-height: 54px;
+      margin-bottom: 10px;
+    }
+    .sub-status {
+      max-width: 340px;
+      text-align: center;
+      font-size: 13px;
+      color: #4b5563;
+      min-height: 20px;
+      margin-bottom: 6px;
+    }
+    .sub-status.ok { color: #059669; font-weight: 600; }
+    .sub-status.err { color: #dc2626; font-weight: 600; }
+    .diag-detail {
+      max-width: 340px;
+      text-align: center;
+      font-size: 11px;
+      color: #6b7280;
+      min-height: 16px;
+      margin-bottom: 14px;
+    }
+    .btn-primary {
+      width: 100%;
+      max-width: 320px;
+      padding: 13px 18px;
+      border: none;
+      border-radius: 14px;
+      background: #111827;
+      color: #ffffff;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:disabled { background: #9ca3af; cursor: not-allowed; }
+    .btn-secondary {
+      width: 100%;
+      max-width: 320px;
+      margin-top: 10px;
+      padding: 11px 16px;
+      border: 1.5px solid #d1d5db;
+      border-radius: 14px;
+      background: #ffffff;
+      color: #374151;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: none;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- Thanh chẩn đoán kết nối / HTTPS / Camera -->
+  <div class="diag-bar">
+    <span class="pill" id="pillNet">Server: ...</span>
+    <span class="pill" id="pillHttps">HTTPS: ...</span>
+    <span class="pill" id="pillCam">Camera: đang mở...</span>
+  </div>
+
+  <div class="tabs">
+    <button class="tab-btn active" id="tabCheckin" onclick="switchMode('checkin')">Check-in Điểm danh</button>
+    <button class="tab-btn" id="tabEnroll" onclick="switchMode('enroll')">Đăng ký khuôn mặt</button>
+  </div>
+
+  <div class="form-box">
+    <input class="input" id="studentId" placeholder="Nhập Mã số sinh viên (VD: 24110165)" autocomplete="off" />
+    <input class="input hidden" id="fullName" placeholder="Nhập Họ và tên sinh viên" autocomplete="off" />
+  </div>
+
+  <div class="circle-stage">
+    <svg class="ring-svg" viewBox="0 0 282 282">
+      <circle class="ring-bg" cx="141" cy="141" r="135"></circle>
+      <circle class="ring-prog" id="ringProg" cx="141" cy="141" r="135"></circle>
+    </svg>
+    <div class="circle-cam">
+      <video id="video" autoplay playsinline muted></video>
+      <svg class="silhouette" viewBox="0 0 276 276" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <mask id="headCutout">
+            <rect width="276" height="276" fill="white" />
+            <path d="M138 24 C95 24 72 56 72 104 C72 120 75 135 80 147 C74 150 72 162 76 173 C79 181 84 185 88 187 C95 206 105 218 110 225 L108 244 C82 252 62 264 56 276 L220 276 C214 264 194 252 168 244 L166 225 C171 218 181 206 188 187 C192 185 197 181 200 173 C204 162 202 150 196 147 C201 135 204 120 204 104 C204 56 181 24 138 24 Z" fill="black" />
+          </mask>
+        </defs>
+        <rect width="276" height="276" fill="rgba(55, 65, 81, 0.55)" mask="url(#headCutout)" />
+      </svg>
+    </div>
+  </div>
+
+  <div class="guide-text" id="guideText">Vui lòng giữ khuôn mặt hướng thẳng vào camera</div>
+  <div class="sub-status" id="subStatus"></div>
+  <div class="diag-detail" id="diagDetail"></div>
+
+  <button class="btn-primary" id="actionBtn" onclick="startProcess()" disabled>Đang chờ camera sẵn sàng...</button>
+  <button class="btn-secondary" id="manualBtn" onclick="requestManualApproval()">Gửi yêu cầu giảng viên xác nhận thủ công</button>
+
+  <canvas id="canvas" width="480" height="480" class="hidden"></canvas>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const qrToken = params.get("token") || "";
+    const MAX_RETRIES = 3;
+
+    let currentMode = "checkin";
+    let retryCount = 0;
+    let cameraReady = false;
+
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const guideText = document.getElementById("guideText");
+    const subStatus = document.getElementById("subStatus");
+    const diagDetail = document.getElementById("diagDetail");
+    const actionBtn = document.getElementById("actionBtn");
+    const manualBtn = document.getElementById("manualBtn");
+    const ringProg = document.getElementById("ringProg");
+
+    function setPill(id, text, cls) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = "pill " + cls;
+    }
+
+    function setRing(percent, color = "#10b981") {
+      const total = 848;
+      ringProg.style.stroke = color;
+      ringProg.style.strokeDashoffset = total - (total * Math.max(0, Math.min(100, percent))) / 100;
+    }
+
+    function setStatus(text, cls = "", detail = "") {
+      subStatus.textContent = text;
+      subStatus.className = "sub-status " + cls;
+      diagDetail.textContent = detail;
+    }
+
+    function updateActionButtonLabel() {
+      if (!cameraReady) {
+        actionBtn.disabled = true;
+        actionBtn.textContent = "Đang chờ camera sẵn sàng...";
+        return;
+      }
+      actionBtn.disabled = false;
+      actionBtn.textContent =
+        currentMode === "checkin" ? "Bắt đầu xác minh khuôn mặt" : "Bắt đầu đăng ký khuôn mặt";
+    }
+
+    function switchMode(mode) {
+      currentMode = mode;
+      document.getElementById("tabCheckin").classList.toggle("active", mode === "checkin");
+      document.getElementById("tabEnroll").classList.toggle("active", mode === "enroll");
+      document.getElementById("fullName").classList.toggle("hidden", mode !== "enroll");
+      guideText.textContent = "Vui lòng giữ khuôn mặt hướng thẳng vào camera";
+      manualBtn.style.display = "none";
+      setStatus("");
+      setRing(0);
+      updateActionButtonLabel();
+    }
+
+    async function runDiagnosticsAndCamera() {
+      // 1. Kiểm tra ngữ cảnh an toàn (HTTPS hoặc localhost)
+      if (window.isSecureContext) {
+        setPill("pillHttps", location.protocol === "https:" ? "HTTPS: OK" : "Localhost: OK", "ok");
+      } else {
+        setPill("pillHttps", "HTTP không an toàn", "err");
+      }
+
+      // 2. Kiểm tra kết nối Backend
+      try {
+        const h = await fetch("/api/health").then((r) => r.json());
+        setPill("pillNet", h.ok ? `Server: Phiên #${h.session_id}` : "Server: Lỗi", h.ok ? "ok" : "err");
+      } catch (e) {
+        setPill("pillNet", "Server: Mất kết nối", "err");
+      }
+
+      // 3. Mở camera và CHỜ videoWidth > 0 thật sự trước khi cho phép chụp
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setPill("pillCam", "Trình duyệt chặn camera", "err");
+        guideText.textContent = "Không mở được camera";
+        setStatus("Hãy mở trang qua đường dẫn HTTPS (Cloudflare Tunnel) thay vì HTTP LAN.", "err");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } },
+          audio: false,
+        });
+        video.srcObject = stream;
+        await new Promise((resolve) => {
+          const checkReady = () => {
+            if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+              resolve();
+            } else {
+              requestAnimationFrame(checkReady);
+            }
+          };
+          video.onloadedmetadata = checkReady;
+          checkReady();
+        });
+        cameraReady = true;
+        setPill("pillCam", `Cam: ${video.videoWidth}x${video.videoHeight}`, "ok");
+        updateActionButtonLabel();
+      } catch (err) {
+        const name = err && err.name ? err.name : "UnknownError";
+        let reason = "Không mở được camera.";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          reason = "Bạn đã từ chối quyền Camera. Hãy cấp quyền Camera trong cài đặt trình duyệt.";
+        } else if (name === "NotFoundError") {
+          reason = "Không tìm thấy thiết bị Camera trên máy này.";
+        } else if (name === "NotReadableError") {
+          reason = "Camera đang bận bởi ứng dụng khác (VD: smart_room.py). Hãy đóng ứng dụng kia.";
+        }
+        setPill("pillCam", `Lỗi: ${name}`, "err");
+        guideText.textContent = "Camera chưa sẵn sàng";
+        setStatus(reason, "err");
+      }
+    }
+
+    function captureFrame() {
+      if (!cameraReady || video.videoWidth === 0) return null;
+      const ctx = canvas.getContext("2d");
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const size = Math.min(vw, vh);
+      const sx = (vw - size) / 2;
+      const sy = (vh - size) / 2;
+      ctx.drawImage(video, sx, sy, size, size, 0, 0, 480, 480);
+      return canvas.toDataURL("image/jpeg", 0.88);
+    }
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    async function countdown(sec) {
+      for (let s = sec; s >= 1; s--) {
+        guideText.textContent = `Giữ thẳng mặt trong khung... (${s})`;
+        setRing((sec - s + 1) * 10, "#9ca3af");
+        await sleep(550);
+      }
+    }
+
+    async function collectBurst(count, intervalMs, promptMid) {
+      const frames = [];
+      for (let i = 0; i < count; i++) {
+        if (i === Math.floor(count / 3) && promptMid) {
+          guideText.textContent = promptMid;
+        }
+        const f = captureFrame();
+        if (f) frames.push(f);
+        setRing(25 + ((i + 1) / count) * 65, "#2563eb");
+        await sleep(intervalMs);
+      }
+      return frames;
+    }
+
+    async function startProcess() {
+      if (!cameraReady) return;
+      const sid = document.getElementById("studentId").value.trim();
+      const fullName = document.getElementById("fullName").value.trim();
+      if (!sid) {
+        setStatus("Vui lòng nhập Mã số sinh viên trước.", "err");
+        return;
+      }
+      if (currentMode === "enroll" && !fullName) {
+        setStatus("Vui lòng nhập Họ và tên sinh viên.", "err");
+        return;
+      }
+
+      actionBtn.disabled = true;
+      setStatus("");
+
+      try {
+        if (currentMode === "checkin") {
+          const pre = await fetch("/api/checkin/preflight", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ student_id: sid, token: qrToken || null }),
+          }).then((r) => r.json());
+
+          if (!pre.ok) {
+            setStatus(pre.message, "err", `Mã: ${pre.code}`);
+            setRing(100, "#ef4444");
+            actionBtn.disabled = false;
+            return;
+          }
+          if (pre.already_checked_in) {
+            guideText.textContent = "Bạn đã điểm danh buổi này rồi";
+            setStatus(pre.message, "ok");
+            setRing(100, "#10b981");
+            actionBtn.disabled = false;
+            return;
+          }
+
+          await countdown(2);
+          // 10 frame cách nhau 150ms (~1.5s) để bắt trọn đường cong Mở -> Nhắm -> Mở của mắt thật
+          const frames = await collectBurst(10, 150, "NHẮM rồi MỞ MẮT rõ 1 lần ngay bây giờ!");
+          guideText.textContent = "Đang kiểm tra giả mạo & xác minh...";
+          setRing(95, "#2563eb");
+
+          const res = await fetch("/api/checkin/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              student_id: sid,
+              token: qrToken || null,
+              source: qrToken ? "mobile_1to1" : "kiosk_1to1",
+              frames,
+            }),
+          }).then((r) => r.json());
+
+          const detail = [
+            res.code ? `Mã: ${res.code}` : null,
+            res.matched_frames ? `Khớp: ${res.matched_frames}` : null,
+            res.similarity !== undefined ? `Sim: ${res.similarity}` : null,
+            res.ear_delta !== undefined ? `EARΔ: ${res.ear_delta}` : null,
+            res.elapsed_ms !== undefined ? `${res.elapsed_ms}ms` : null,
+          ].filter(Boolean).join(" | ");
+
+          if (res.ok) {
+            retryCount = 0;
+            guideText.textContent = "Điểm danh thành công!";
+            setStatus(res.message, "ok", detail);
+            setRing(100, "#10b981");
+            manualBtn.style.display = "none";
+          } else {
+            retryCount += 1;
+            guideText.textContent = "Xác minh chưa thành công";
+            setStatus(`${res.message} (Lần ${retryCount}/${MAX_RETRIES})`, "err", detail);
+            setRing(100, "#ef4444");
+            if (retryCount >= MAX_RETRIES) manualBtn.style.display = "block";
+          }
+        } else {
+          await countdown(2);
+          const frames = await collectBurst(7, 220, "Giữ rõ nét, hơi nghiêng nhẹ mặt...");
+          guideText.textContent = "Đang kiểm tra chất lượng & lưu mẫu...";
+
+          const isLocalKiosk = !qrToken && (location.hostname === "localhost" || location.hostname === "127.0.0.1");
+          const res = await fetch("/api/enroll", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              student_id: sid,
+              full_name: fullName,
+              auto_approve: isLocalKiosk,
+              frames,
+            }),
+          }).then((r) => r.json());
+
+          const detail = res.elapsed_ms ? `Xử lý: ${res.elapsed_ms}ms` : "";
+          if (res.ok) {
+            guideText.textContent = res.profile_status === "active"
+              ? "Đăng ký khuôn mặt thành công!"
+              : "Đã gửi hồ sơ chờ giảng viên duyệt";
+            setStatus(res.message, "ok", detail);
+            setRing(100, "#10b981");
+          } else {
+            guideText.textContent = "Đăng ký chưa đạt yêu cầu";
+            setStatus(res.message, "err", detail);
+            setRing(100, "#ef4444");
+          }
+        }
+      } catch (e) {
+        guideText.textContent = "Mất kết nối máy chủ";
+        setStatus("Không thể gửi dữ liệu tới server.", "err");
+        setRing(100, "#ef4444");
+      } finally {
+        updateActionButtonLabel();
+      }
+    }
+
+    async function requestManualApproval() {
+      const sid = document.getElementById("studentId").value.trim();
+      const res = await fetch("/api/manual-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ student_id: sid, reason: "Thu xac minh khuon mat 3 lan khong thanh cong" }),
+      }).then((r) => r.json());
+      setStatus(res.message, res.ok ? "ok" : "err");
+      if (res.ok) {
+        guideText.textContent = "Đã gửi chờ giảng viên duyệt";
+        manualBtn.style.display = "none";
+      }
+    }
+
+    runDiagnosticsAndCamera();
+  </script>
+</body>
+</html>

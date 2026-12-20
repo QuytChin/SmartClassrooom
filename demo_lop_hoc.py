@@ -668,35 +668,49 @@ def _head_is_inside_person(head_box, person_box):
     )
 
 
-def count_people_in_image(image, body_detector, head_detector):
+def count_people_in_image(image, head_detector, head_pose_detector=None, timestamp_ms=1):
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    body_detections = body_detector.process(rgb)
-    head_detections = head_detector.process(
+    detections = head_detector.process(
         rgb,
         confidence=HEAD_IMAGE_SCORE_THRESHOLD,
     )
-    extra_head_detections = [
-        detection
-        for detection in head_detections
-        if not any(
-            _head_is_inside_person(detection[0], person_box)
-            for person_box, _ in body_detections
-        )
-    ]
-    detections = body_detections + extra_head_detections
+    faces = (
+        head_pose_detector.process(rgb, timestamp_ms)
+        if head_pose_detector is not None
+        else []
+    )
     result = image.copy()
+    board_facing = 0
+    turned_away = 0
     for (x1, y1, x2, y2), score in detections:
-        cv2.rectangle(result, (x1, y1), (x2, y2), (0, 210, 100), 2)
+        center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
+        face = min(
+            (item for item in faces if x1 <= item["center"][0] <= x2 and y1 <= item["center"][1] <= y2),
+            key=lambda item: (item["center"][0] - center_x) ** 2 + (item["center"][1] - center_y) ** 2,
+            default=None,
+        )
+        if face is None:
+            direction = "HUONG: CHUA RO"
+            color = (0, 190, 255)
+        elif abs(face["yaw"]) > HEAD_TURN_THRESHOLD_DEGREES or face["pitch"] < HEAD_DOWN_THRESHOLD_DEGREES:
+            direction = "LECH / CUI DAU"
+            turned_away += 1
+            color = (0, 100, 255)
+        else:
+            direction = "HUONG CAMERA / BANG"
+            board_facing += 1
+            color = (0, 210, 100)
+        cv2.rectangle(result, (x1, y1), (x2, y2), color, 2)
         draw_text(
             result,
-            f"THAN {score:.0%}",
+            f"{direction} {score:.0%}",
             (x1, max(24, y1 - 8)),
-            color=(0, 210, 100),
+            color=color,
         )
 
     overlay = result.copy()
     panel_width = 430
-    panel_height = 154
+    panel_height = 184
     panel_left = 12
     panel_right = panel_left + panel_width
     panel_bottom = 12 + panel_height
@@ -724,7 +738,7 @@ def count_people_in_image(image, body_detector, head_detector):
     )
     draw_text(
         result,
-        "QUET THAN NGUOI",
+        "QUET DAU NGUOI",
         (panel_left + 12, 42),
         (90, 220, 255),
         0.62,
@@ -738,6 +752,9 @@ def count_people_in_image(image, body_detector, head_detector):
         thickness=2,
     )
     count_text = str(len(detections))
+    average_confidence = (
+        sum(score for _, score in detections) / len(detections) if detections else 0.0
+    )
     count_size = cv2.getTextSize(
         count_text,
         cv2.FONT_HERSHEY_SIMPLEX,
@@ -755,30 +772,28 @@ def count_people_in_image(image, body_detector, head_detector):
     )
     draw_text(
         result,
-        "DA QUET THAN NGUOI",
-        (panel_left + 12, panel_bottom - 18),
+        f"HUONG BANG: {board_facing} | LECH/CUI: {turned_away}",
+        (panel_left + 12, panel_bottom - 39),
         (120, 235, 170),
         0.48,
         1,
     )
+    draw_text(result, f"TIN CAY TB: {average_confidence:.0%}",
+              (panel_left + 12, panel_bottom - 15), (120, 235, 170), 0.48, 1)
     return result, len(detections)
 
 
 def load_image_for_count(
     path,
-    body_detector_holder,
     head_detector_holder,
 ):
     image = cv2.imread(path)
     if image is None:
         raise ValueError(f"Không đọc được ảnh: {path}")
-    if body_detector_holder["value"] is None:
-        body_detector_holder["value"] = BodyDetector()
     if head_detector_holder["value"] is None:
         head_detector_holder["value"] = PersonDetector("11s-head.pt")
     return count_people_in_image(
         image,
-        body_detector_holder["value"],
         head_detector_holder["value"],
     )
 
@@ -870,13 +885,13 @@ def main():
     def mouse_callback(event, x, y, _flags, _param):
         if event != cv2.EVENT_LBUTTONDOWN:
             return
-        window_x, window_y, window_width, window_height = cv2.getWindowImageRect(
-            WINDOW_NAME
-        )
+        _window_x, _window_y, window_width, window_height = cv2.getWindowImageRect(WINDOW_NAME)
         if window_width <= 0 or window_height <= 0:
             return
-        frame_x = int((x - window_x) * display_shape["width"] / window_width)
-        frame_y = int((y - window_y) * display_shape["height"] / window_height)
+        # OpenCV mouse callbacks report coordinates relative to the image area;
+        # getWindowImageRect returns screen coordinates, so do not subtract its origin.
+        frame_x = int(x * display_shape["width"] / window_width)
+        frame_y = int(y * display_shape["height"] / window_height)
         for action_name, (x1, y1, x2, y2) in button_rects.items():
             if x1 <= frame_x <= x2 and y1 <= frame_y <= y2:
                 pending_action["value"] = action_name
@@ -897,6 +912,7 @@ def main():
                         break
 
                     frame = cv2.flip(frame, 1)
+                    scan_frame = frame.copy()
                     height, width = frame.shape[:2]
                     now = time.monotonic()
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -930,6 +946,10 @@ def main():
                     attention_alerts = attention_monitor.update(
                         confirmed_people, latest_faces, now
                     )
+                    # Classroom rule: facing the camera means facing the board.
+                    board_facing_count = max(
+                        0, len(confirmed_people) - len(attention_alerts)
+                    )
 
                     for person in confirmed_people:
                         x1, y1, x2, y2 = (int(value) for value in person["box"])
@@ -962,7 +982,8 @@ def main():
                         frame,
                         (
                             f"Phat hien: {len(visible_people)} | "
-                            f"Canh bao huong dau: {len(attention_alerts)}"
+                            f"Huong ve bang: {board_facing_count} | "
+                            f"Lech/cui dau: {len(attention_alerts)}"
                         ),
                         (24, 121),
                     )
@@ -995,29 +1016,33 @@ def main():
                 display_shape["height"] = height
                 button_rects.clear()
                 if mode == "camera":
-                    draw_mode_button(frame, "NAP ANH", button_rects, "open_image", 18)
+                    draw_mode_button(frame, "CHUP & QUET", button_rects, "capture_scan", 18)
                 else:
-                    draw_mode_button(frame, "NAP ANH", button_rects, "open_image", 18)
                     draw_mode_button(frame, "CAMERA", button_rects, "camera", 206)
                 cv2.imshow(WINDOW_NAME, frame)
 
                 key = cv2.waitKey(1) & 0xFF
                 action = pending_action["value"]
                 pending_action["value"] = None
-                if action == "open_image":
-                    path = choose_image_file()
-                    if path:
-                        try:
-                            image_frame, _ = load_image_for_count(
-                                path,
-                                body_detector_holder,
-                                head_detector_holder,
-                            )
-                            image_name = Path(path).name
-                            mode = "image"
-                            show_image_at_original_size(image_frame)
-                        except ValueError as error:
-                            print(error)
+                if key in (ord("s"), ord("S"), ord(" ")) and mode == "camera":
+                    action = "capture_scan"
+                if action == "capture_scan" and mode == "camera":
+                    # Use the exact frame currently shown in the camera preview.
+                    captured_frame = scan_frame.copy()
+                    try:
+                        if head_detector_holder["value"] is None:
+                            head_detector_holder["value"] = PersonDetector("11s-head.pt")
+                        image_frame, captured_count = count_people_in_image(
+                            captured_frame,
+                            head_detector_holder["value"],
+                            head_pose_detector,
+                            previous_timestamp_ms + 1,
+                        )
+                        image_name = f"Anh chup tu camera - {datetime.now():%H%M%S} | {captured_count} sinh vien"
+                        mode = "image"
+                        show_image_at_original_size(image_frame)
+                    except Exception as error:
+                        print(f"Không thể quét ảnh vừa chụp: {error}")
                 elif action == "camera":
                     if camera is None:
                         camera, camera_index = find_next_camera(-1)
@@ -1100,20 +1125,6 @@ def main():
                         attention_monitor.reset()
                         latest_faces = []
                         print(f"Đã chuyển sang camera {camera_index}.")
-                elif key in (ord("i"), ord("I")):
-                    path = choose_image_file()
-                    if path:
-                        try:
-                            image_frame, _ = load_image_for_count(
-                                path,
-                                body_detector_holder,
-                                head_detector_holder,
-                            )
-                            image_name = Path(path).name
-                            mode = "image"
-                            show_image_at_original_size(image_frame)
-                        except ValueError as error:
-                            print(error)
                 elif key in (ord("q"), 27):
                     break
     finally:

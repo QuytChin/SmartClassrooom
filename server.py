@@ -1,0 +1,713 @@
+"""SMART ROOM Backend Server (FastAPI + SQLite WAL Single-Writer).
+
+Các nâng cấp theo góp ý kỹ thuật:
+- Địa chỉ HTTPS chính thức (PUBLIC_BASE_URL) cấu hình cố định cho QR (không dùng nhầm localhost)
+- Endpoint chẩn đoán (/api/health) cho điện thoại kiểm tra kết nối trước khi bật camera
+- Đăng ký khuôn mặt yêu cầu đủ >= 3 mẫu đạt chuẩn (đúng 1 mặt, đủ nét), lưu ảnh preview 112x112
+  và hỗ trợ giảng viên duyệt hồ sơ (pending -> active) hoặc xóa ngay trên Dashboard
+- Xác minh chuỗi ảnh 1:1 kiểm tra nhất quán TỪNG FRAME (valid_frames -> matched_ratio >= 60%
+  -> diễn biến EAR/Yaw trên chính các frame hợp lệ) và trả về mã chẩn đoán + thời gian xử lý
+"""
+
+import base64
+import hashlib
+import hmac
+import io
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import List, Optional
+
+import cv2
+import numpy as np
+import qrcode
+import qrcode.image.svg
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel
+
+from config import (
+    BASE_DIR,
+    DEFAULT_CLASS_NAME,
+    LATE_AFTER_MINUTES,
+    MIN_FACE_SHARPNESS_LAPLACIAN,
+    OUTPUTS_DIR,
+    SFACE_COSINE_THRESHOLD,
+)
+from database.attendance_db import AttendanceDB
+from vision.face_recognizer import FaceRecognitionEngine
+from vision.head_pose import HeadPoseEstimator
+from vision.liveness import detect_phone_screen_bezel, verify_true_blink_sequence
+from vision.preprocess import ImagePreprocessor
+
+WEB_DIR = BASE_DIR / "web"
+FACES_PREVIEW_DIR = OUTPUTS_DIR / "faces"
+FACES_PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+
+QR_SECRET = (os.environ.get("SMART_ROOM_QR_SECRET") or secrets.token_hex(32)).encode("utf-8")
+QR_ROTATE_SECONDS = 60
+MIN_ENROLL_VALID_SAMPLES = 3
+
+app = FastAPI(title="SMART ROOM API", version="1.1")
+
+db = AttendanceDB()
+preprocessor = ImagePreprocessor()
+face_engine = FaceRecognitionEngine()
+pose_estimator = HeadPoseEstimator(mode="image")
+vision_lock = threading.Lock()
+state_lock = threading.Lock()
+
+# Địa chỉ HTTPS công khai dùng để sinh QR (tránh QR bị trỏ vào localhost)
+public_config = {
+    "public_base_url": os.environ.get("SMART_ROOM_PUBLIC_URL", "").strip().rstrip("/"),
+}
+
+open_sess = db.get_latest_open_session()
+if open_sess is None:
+    sid_init, started_init = db.create_session(DEFAULT_CLASS_NAME)
+    active_session = {
+        "id": sid_init,
+        "class_name": DEFAULT_CLASS_NAME,
+        "started_at": started_init.strftime("%Y-%m-%d %H:%M:%S"),
+        "started_ts": time.time(),
+    }
+else:
+    active_session = {
+        "id": int(open_sess["id"]),
+        "class_name": open_sess["class_name"],
+        "started_at": open_sess["started_at"],
+        "started_ts": time.time(),
+    }
+
+classroom_observation = {
+    "updated_at": None,
+    "camera_online": False,
+    "fps": 0.0,
+    "observed_count": 0,
+    "unknown_count": 0,
+    "facing": 0,
+    "distracted": 0,
+    "unknown_pose": 0,
+    "observed_students": [],
+}
+
+
+def _make_qr_token(session_id: int, slot: Optional[int] = None) -> str:
+    if slot is None:
+        slot = int(time.time() // QR_ROTATE_SECONDS)
+    msg = f"{session_id}:{slot}".encode("utf-8")
+    return hmac.new(QR_SECRET, msg, hashlib.sha256).hexdigest()[:10]
+
+
+def _verify_qr_token(session_id: int, token: Optional[str]) -> bool:
+    if not token:
+        return True
+    now_slot = int(time.time() // QR_ROTATE_SECONDS)
+    return token in (_make_qr_token(session_id, now_slot), _make_qr_token(session_id, now_slot - 1))
+
+
+def _resolve_qr_origin(request: Request, override: Optional[str] = None) -> str:
+    if override and override.strip():
+        return override.strip().rstrip("/")
+    with state_lock:
+        if public_config["public_base_url"]:
+            return public_config["public_base_url"]
+    return str(request.base_url).rstrip("/")
+
+
+def _decode_base64_image(data_url: str) -> Optional[np.ndarray]:
+    if "," in data_url:
+        data_url = data_url.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(data_url)
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    except Exception:
+        return None
+
+
+def _save_face_preview(student_id: str, aligned_bgr: np.ndarray) -> None:
+    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
+    if not safe_id:
+        return
+    dst = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
+    ok, buf = cv2.imencode(".jpg", aligned_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    if ok:
+        dst.write_bytes(buf.tobytes())
+
+
+# ----- Schemas -----
+class PublicUrlPayload(BaseModel):
+    public_base_url: str
+
+
+class PreflightRequest(BaseModel):
+    student_id: str
+    token: Optional[str] = None
+
+
+class VerifyCheckinRequest(BaseModel):
+    student_id: str
+    token: Optional[str] = None
+    source: str = "mobile_1to1"
+    frames: List[str]
+
+
+class EnrollRequest(BaseModel):
+    student_id: str
+    full_name: str
+    class_name: str = DEFAULT_CLASS_NAME
+    auto_approve: bool = False  # Mặc định 'pending' để giảng viên duyệt (trừ khi đăng ký trực tiếp tại Kiosk)
+    frames: List[str]
+
+
+class ApproveStudentPayload(BaseModel):
+    approve: bool = True
+
+
+class UpdateStudentPayload(BaseModel):
+    full_name: str
+
+
+class ManualRequestPayload(BaseModel):
+    student_id: str
+    reason: str = "Khong xac minh duoc khuon mat sau 3 lan thu"
+
+
+class ResolveManualPayload(BaseModel):
+    approve: bool
+    note: str = "GV duyet thu cong"
+
+
+class NewSessionPayload(BaseModel):
+    class_name: str = DEFAULT_CLASS_NAME
+
+
+class CameraObservationPayload(BaseModel):
+    session_id: int
+    fps: float = 0.0
+    observed_count: int = 0
+    unknown_count: int = 0
+    facing: int = 0
+    distracted: int = 0
+    unknown_pose: int = 0
+    observed_students: List[dict] = []
+
+
+class CameraCheckinPayload(BaseModel):
+    session_id: int
+    student_id: str
+    similarity: float
+
+
+class CameraEventPayload(BaseModel):
+    session_id: int
+    student_id: Optional[str] = None
+    track_id: int = 0
+    event_type: str
+    duration_sec: float = 0.0
+
+
+# ----- Web Pages -----
+@app.get("/", response_class=HTMLResponse)
+def root_page():
+    return FileResponse(WEB_DIR / "dashboard.html")
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard_page():
+    return FileResponse(WEB_DIR / "dashboard.html")
+
+
+@app.get("/checkin", response_class=HTMLResponse)
+def checkin_page():
+    return FileResponse(WEB_DIR / "checkin.html")
+
+
+@app.get("/api/health")
+def health_check():
+    with state_lock:
+        sid = active_session["id"]
+        cname = active_session["class_name"]
+    return {"ok": True, "session_id": sid, "class_name": cname, "server_time": time.time()}
+
+
+@app.get("/api/faces/{student_id}.jpg")
+def get_face_preview(student_id: str):
+    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
+    path = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có ảnh đại diện mẫu")
+    return FileResponse(str(path), media_type="image/jpeg")
+
+
+# ----- Config Public URL & Dynamic QR -----
+@app.post("/api/config/public-url")
+def set_public_url(payload: PublicUrlPayload):
+    url = payload.public_base_url.strip().rstrip("/")
+    with state_lock:
+        public_config["public_base_url"] = url
+    return {"ok": True, "public_base_url": url}
+
+
+@app.get("/api/qr")
+def get_qr_svg(request: Request, base_url: Optional[str] = None):
+    with state_lock:
+        sid = active_session["id"]
+    token = _make_qr_token(sid)
+    origin = _resolve_qr_origin(request, base_url)
+    url = f"{origin}/checkin?session={sid}&token={token}"
+    img = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=2)
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="image/svg+xml",
+        headers={"X-Checkin-Url": url, "X-QR-Token": token},
+    )
+
+
+@app.post("/api/session/open")
+def open_new_session(payload: NewSessionPayload):
+    with state_lock:
+        old_id = active_session["id"]
+        db.finish_session(old_id, classroom_observation["observed_count"], 0.0)
+        new_id, started = db.create_session(payload.class_name)
+        active_session.update(
+            {
+                "id": new_id,
+                "class_name": payload.class_name,
+                "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),
+                "started_ts": time.time(),
+            }
+        )
+    return {"ok": True, "session": active_session}
+
+
+@app.get("/api/dashboard")
+def get_dashboard_data(request: Request):
+    with state_lock:
+        sess = dict(active_session)
+        obs = dict(classroom_observation)
+        pub_url = public_config["public_base_url"]
+        if obs["updated_at"] is not None:
+            obs["camera_online"] = (time.time() - obs["updated_at"]) <= 6.0
+
+    token = _make_qr_token(sess["id"])
+    origin = _resolve_qr_origin(request)
+    checkin_url = f"{origin}/checkin?session={sess['id']}&token={token}"
+    qr_is_localhost = ("localhost" in origin.lower()) or ("127.0.0.1" in origin)
+
+    attendance = db.get_session_attendance(sess["id"])
+    students = db.list_students()
+    for st in students:
+        safe_id = "".join(c for c in st["student_id"] if c.isalnum() or c in "-_")
+        st["has_preview"] = (FACES_PREVIEW_DIR / f"{safe_id}.jpg").is_file()
+
+    manual_reqs = db.list_manual_requests(sess["id"])
+    events = db.get_behavior_events(sess["id"], limit=25)
+    active_students = [s for s in students if s.get("profile_status") == "active"]
+
+    return {
+        "session": sess,
+        "public_base_url": pub_url,
+        "checkin_url": checkin_url,
+        "qr_is_localhost": qr_is_localhost,
+        "qr_token": token,
+        "total_registered": len(active_students),
+        "students": students,
+        "checked_in_count": len(attendance),
+        "attendance": attendance,
+        "manual_requests": manual_reqs,
+        "behavior_events": events,
+        "classroom": obs,
+    }
+
+
+@app.post("/api/students/{student_id}/approve")
+def approve_student(student_id: str, payload: ApproveStudentPayload):
+    new_status = "active" if payload.approve else "pending"
+    if not db.set_profile_status(student_id, new_status):
+        raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên.")
+    return {"ok": True, "student_id": student_id, "profile_status": new_status}
+
+
+@app.put("/api/students/{student_id}")
+def update_student(student_id: str, payload: UpdateStudentPayload):
+    name = payload.full_name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Họ tên không được để trống.")
+    if not db.update_student_name(student_id, name):
+        raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên.")
+    return {"ok": True, "student_id": student_id, "full_name": name}
+
+
+@app.delete("/api/students/{student_id}")
+def delete_student(student_id: str):
+    if not db.delete_student(student_id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên.")
+    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
+    preview = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
+    if preview.is_file():
+        preview.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.get("/api/export")
+def export_csv():
+    with state_lock:
+        sid = active_session["id"]
+        cname = active_session["class_name"]
+    path = db.export_session_csv(sid, cname)
+    if path is None or not path.exists():
+        raise HTTPException(status_code=500, detail="Không xuất được file CSV")
+    return FileResponse(str(path), filename=path.name, media_type="text/csv")
+
+
+# ----- Preflight, Controlled Enroll & Per-Frame Consistent 1:1 Check-in -----
+@app.post("/api/checkin/preflight")
+def checkin_preflight(payload: PreflightRequest):
+    sid = payload.student_id.strip()
+    if not sid:
+        return {"ok": False, "code": "EMPTY_ID", "message": "Vui lòng nhập MSSV."}
+
+    with state_lock:
+        session_id = active_session["id"]
+
+    if payload.token and not _verify_qr_token(session_id, payload.token):
+        return {"ok": False, "code": "QR_EXPIRED", "message": "Mã QR đã hết hạn (60s). Vui lòng quét lại mã trên bảng."}
+
+    student = db.get_student(sid)
+    if student is None:
+        return {
+            "ok": False,
+            "code": "NOT_REGISTERED",
+            "message": f"MSSV {sid} chưa đăng ký khuôn mặt. Hãy chuyển sang tab Đăng ký.",
+        }
+
+    if student.get("profile_status") != "active":
+        return {
+            "ok": False,
+            "code": "PROFILE_PENDING",
+            "message": f"Hồ sơ {sid} đang chờ giảng viên duyệt trên Dashboard.",
+        }
+
+    if db.has_checked_in(session_id, sid):
+        return {
+            "ok": True,
+            "already_checked_in": True,
+            "student": student,
+            "message": f"{student['full_name']} ({sid}) đã điểm danh buổi này rồi.",
+        }
+
+    return {
+        "ok": True,
+        "already_checked_in": False,
+        "student": student,
+        "message": "Sẵn sàng xác minh khuôn mặt.",
+    }
+
+
+@app.post("/api/enroll")
+def enroll_student(payload: EnrollRequest):
+    t0 = time.monotonic()
+    sid = payload.student_id.strip()
+    name = payload.full_name.strip()
+    if not sid or not name:
+        raise HTTPException(status_code=400, detail="Thiếu MSSV hoặc Họ tên.")
+    if len(payload.frames) < MIN_ENROLL_VALID_SAMPLES:
+        return {
+            "ok": False,
+            "code": "TOO_FEW_FRAMES",
+            "message": f"Cần gửi tối thiểu {MIN_ENROLL_VALID_SAMPLES} khung hình để đăng ký.",
+        }
+
+    candidates = []
+    rejected_multi = 0
+    rejected_no_face = 0
+    rejected_blur = 0
+
+    with vision_lock:
+        for b64 in payload.frames[:10]:
+            img = _decode_base64_image(b64)
+            if img is None:
+                continue
+            enh, _ = preprocessor.enhance_illumination(img)
+            dets = face_engine.detect_faces(enh)
+            if len(dets) > 1:
+                rejected_multi += 1
+                continue
+            if len(dets) != 1:
+                rejected_no_face += 1
+                continue
+            aligned, emb = face_engine.align_and_extract(enh, dets[0]["raw"])
+            sharp = preprocessor.compute_sharpness(aligned)
+            if sharp < MIN_FACE_SHARPNESS_LAPLACIAN * 0.45:
+                rejected_blur += 1
+                continue
+            candidates.append((sharp, aligned, emb))
+
+    elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
+    if len(candidates) < MIN_ENROLL_VALID_SAMPLES:
+        return {
+            "ok": False,
+            "code": "INSUFFICIENT_VALID_SAMPLES",
+            "valid_samples": len(candidates),
+            "required": MIN_ENROLL_VALID_SAMPLES,
+            "rejected": {"no_face": rejected_no_face, "multi_face": rejected_multi, "blur": rejected_blur},
+            "elapsed_ms": elapsed_ms,
+            "message": (
+                f"Chỉ thu được {len(candidates)}/{MIN_ENROLL_VALID_SAMPLES} mẫu đạt chuẩn "
+                f"(không thấy mặt: {rejected_no_face}, nhiều mặt: {rejected_multi}, mờ: {rejected_blur}). "
+                "Vui lòng giữ yên 1 mặt ở nơi đủ sáng và thử lại."
+            ),
+        }
+
+    # Giữ tối đa 5 mẫu sắc nét nhất và lưu ảnh đại diện mẫu sắc nét nhất để giảng viên duyệt
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    chosen = candidates[:5]
+    status = "active" if payload.auto_approve else "pending"
+    db.upsert_student(sid, name, payload.class_name, profile_status=status)
+    for sharp, _, emb in chosen:
+        db.add_embedding(sid, emb, sharp)
+    _save_face_preview(sid, chosen[0][1])
+
+    msg = (
+        f"Đăng ký thành công {name} ({sid}) với {len(chosen)} mẫu nét!"
+        if status == "active"
+        else f"Đã lưu {len(chosen)} mẫu cho {name} ({sid}). Vui lòng chờ giảng viên bấm Duyệt trên Dashboard."
+    )
+    return {
+        "ok": True,
+        "samples_saved": len(chosen),
+        "profile_status": status,
+        "best_sharpness": round(chosen[0][0], 1),
+        "elapsed_ms": elapsed_ms,
+        "message": msg,
+    }
+
+
+@app.post("/api/checkin/verify")
+def verify_checkin(payload: VerifyCheckinRequest):
+    t0 = time.monotonic()
+    sid = payload.student_id.strip()
+    with state_lock:
+        session_id = active_session["id"]
+        elapsed_min = (time.time() - active_session["started_ts"]) / 60.0
+
+    if payload.token and not _verify_qr_token(session_id, payload.token):
+        return {"ok": False, "code": "QR_EXPIRED", "message": "Mã QR đã hết hạn. Vui lòng quét lại."}
+
+    student = db.get_student(sid)
+    if student is None:
+        return {"ok": False, "code": "NOT_REGISTERED", "message": "MSSV chưa đăng ký khuôn mặt."}
+    if student.get("profile_status") != "active":
+        return {"ok": False, "code": "PROFILE_PENDING", "message": "Hồ sơ đang chờ giảng viên duyệt."}
+    if db.has_checked_in(session_id, sid):
+        return {
+            "ok": True,
+            "already_checked_in": True,
+            "message": f"{student['full_name']} đã điểm danh buổi này rồi.",
+        }
+    if len(payload.frames) < 3:
+        return {"ok": False, "code": "TOO_FEW_FRAMES", "message": "Cần tối thiểu 3 khung hình liên tiếp."}
+
+    gallery = db.load_gallery(only_active=True)
+
+    # Kiểm tra từng frame độc lập rồi xét tính nhất quán trên chính tập frame hợp lệ
+    frame_records = []
+    rejected_multi = 0
+    rejected_no_face = 0
+    rejected_blur = 0
+    screen_spoof_hits = 0
+
+    with vision_lock:
+        for b64 in payload.frames[:12]:
+            img = _decode_base64_image(b64)
+            if img is None:
+                continue
+            enh, _ = preprocessor.enhance_illumination(img)
+            dets = face_engine.detect_faces(enh)
+            if len(dets) > 1:
+                rejected_multi += 1
+                continue
+            if len(dets) != 1:
+                rejected_no_face += 1
+                continue
+
+            has_bezel, _ = detect_phone_screen_bezel(img, dets[0]["box"])
+            if has_bezel:
+                screen_spoof_hits += 1
+
+            aligned, emb = face_engine.align_and_extract(enh, dets[0]["raw"])
+            sharp = preprocessor.compute_sharpness(aligned)
+            if sharp < MIN_FACE_SHARPNESS_LAPLACIAN * 0.4:
+                rejected_blur += 1
+                continue
+
+            matched, sim = face_engine.verify_1to1(emb, sid, gallery, SFACE_COSINE_THRESHOLD)
+            rgb = cv2.cvtColor(enh, cv2.COLOR_BGR2RGB)
+            poses = pose_estimator.process(rgb)
+            ear = float(poses[0].get("ear", 0.3)) if poses else None
+            yaw = float(poses[0].get("yaw", 0.0)) if poses else None
+            frame_records.append({"sharp": sharp, "matched": matched, "sim": sim, "ear": ear, "yaw": yaw})
+
+    elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
+    if screen_spoof_hits >= 2:
+        return {
+            "ok": False,
+            "code": "SPOOF_SCREEN_DETECTED",
+            "elapsed_ms": elapsed_ms,
+            "message": "Cảnh báo giả mạo: Phát hiện khung viền màn hình điện thoại / ảnh chụp trước camera!",
+        }
+
+    if not frame_records:
+        if rejected_multi > 0:
+            code, msg = "MULTI_FACE", "Phát hiện nhiều khuôn mặt trong khung. Chỉ để 1 người check-in."
+        elif rejected_blur > 0:
+            code, msg = "BLURRY", "Các khung hình đều bị mờ. Vui lòng giữ chắc tay và đủ sáng."
+        else:
+            code, msg = "NO_FACE", "Không phát hiện khuôn mặt rõ trong khung tròn."
+        return {"ok": False, "code": code, "elapsed_ms": elapsed_ms, "message": msg}
+
+    # 1. Tính nhất quán danh tính trên chính các frame hợp lệ (yêu cầu >= 60% frame khớp)
+    matched_frames = [r for r in frame_records if r["matched"]]
+    consistency = len(matched_frames) / len(frame_records)
+    mean_sim = sum(r["sim"] for r in frame_records) / len(frame_records)
+    best_sim = max(r["sim"] for r in frame_records)
+
+    if consistency < 0.6:
+        return {
+            "ok": False,
+            "code": "MISMATCH",
+            "similarity": round(mean_sim, 3),
+            "matched_frames": f"{len(matched_frames)}/{len(frame_records)}",
+            "elapsed_ms": elapsed_ms,
+            "message": f"Khuôn mặt không khớp ổn định với {sid} ({len(matched_frames)}/{len(frame_records)} frame, sim={mean_sim:.2f}).",
+        }
+
+    # 2. Kiểm tra đường cong CHỚP MẮT THẬT (bỏ hoàn toàn nhánh nghiêng đầu 2D dễ bị lừa bằng ảnh ĐT)
+    ears = [r["ear"] for r in matched_frames if r["ear"] is not None]
+    yaws = [r["yaw"] for r in matched_frames if r["yaw"] is not None]
+    yaw_delta = (max(yaws) - min(yaws)) if len(yaws) >= 2 else 0.0
+    blink_ok, blink_diag = verify_true_blink_sequence(ears)
+    ear_delta = blink_diag["ear_delta"]
+
+    if not blink_ok:
+        return {
+            "ok": False,
+            "code": "LIVENESS_FAILED",
+            "similarity": round(mean_sim, 3),
+            "ear_delta": ear_delta,
+            "yaw_delta": round(yaw_delta, 1),
+            "elapsed_ms": elapsed_ms,
+            "message": (
+                f"Chưa phát hiện chớp mắt thật (EAR {blink_diag['ear_min']}->{blink_diag['ear_max']}, "
+                f"cần nhắm rồi mở mắt rõ 1 lần; ảnh trên điện thoại sẽ bị từ chối)."
+            ),
+        }
+
+    att_status = "Di muon" if elapsed_min > LATE_AFTER_MINUTES else "Co mat"
+    db.mark_attendance(session_id, sid, best_sim, att_status, source=payload.source)
+    return {
+        "ok": True,
+        "already_checked_in": False,
+        "status": att_status,
+        "similarity": round(mean_sim, 3),
+        "matched_frames": f"{len(matched_frames)}/{len(frame_records)}",
+        "ear_delta": round(ear_delta, 3),
+        "yaw_delta": round(yaw_delta, 1),
+        "elapsed_ms": elapsed_ms,
+        "message": f"Điểm danh thành công: {student['full_name']} ({sid}) — {att_status}!",
+    }
+
+
+@app.post("/api/manual-request")
+def create_manual_request(payload: ManualRequestPayload):
+    sid = payload.student_id.strip()
+    if db.get_student(sid) is None:
+        return {"ok": False, "message": "MSSV chưa tồn tại trong danh sách đăng ký."}
+    with state_lock:
+        session_id = active_session["id"]
+    if db.has_checked_in(session_id, sid):
+        return {"ok": True, "message": "Bạn đã được điểm danh trước đó rồi."}
+    req_id = db.create_manual_request(session_id, sid, payload.reason)
+    return {"ok": True, "request_id": req_id, "message": "Đã gửi yêu cầu lên màn hình giảng viên chờ duyệt."}
+
+
+@app.post("/api/manual-request/{request_id}/resolve")
+def resolve_manual_request(request_id: int, payload: ResolveManualPayload):
+    ok = db.resolve_manual_request(request_id, payload.approve, payload.note)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu đang chờ duyệt.")
+    return {"ok": True}
+
+
+# ----- Classroom Camera Sync -----
+@app.post("/api/camera/observation")
+def push_camera_observation(payload: CameraObservationPayload):
+    with state_lock:
+        if payload.session_id != active_session["id"]:
+            raise HTTPException(status_code=409, detail="Buoi hoc da thay doi. Hay dong bo lai camera.")
+        classroom_observation.update(
+            {
+                "updated_at": time.time(),
+                "camera_online": True,
+                "fps": round(payload.fps, 1),
+                "observed_count": payload.observed_count,
+                "unknown_count": payload.unknown_count,
+                "facing": payload.facing,
+                "distracted": payload.distracted,
+                "unknown_pose": payload.unknown_pose,
+                "observed_students": payload.observed_students,
+            }
+        )
+    return {"ok": True}
+
+
+@app.post("/api/camera/event")
+def push_camera_event(payload: CameraEventPayload):
+    with state_lock:
+        session_id = active_session["id"]
+        if payload.session_id != session_id:
+            raise HTTPException(status_code=409, detail="Su kien thuoc buoi hoc cu.")
+        db.log_behavior_event(
+            session_id=session_id,
+            event_type=payload.event_type,
+            duration_sec=payload.duration_sec,
+            student_id=payload.student_id,
+            track_id=payload.track_id,
+        )
+        if payload.student_id and db.has_checked_in(session_id, payload.student_id):
+            db.record_inattentive(session_id, payload.student_id, add_event=True, add_seconds=payload.duration_sec)
+    return {"ok": True}
+
+
+@app.post("/api/camera/checkin")
+def push_camera_checkin(payload: CameraCheckinPayload):
+    """Điểm danh từ camera toàn lớp (Backend vẫn là nơi ghi duy nhất vào SQLite WAL)."""
+    sid = payload.student_id.strip()
+    student = db.get_student(sid)
+    if student is None or student.get("profile_status") != "active":
+        return {"ok": False, "code": "INVALID_STUDENT"}
+    with state_lock:
+        session_id = active_session["id"]
+        if payload.session_id != session_id:
+            raise HTTPException(status_code=409, detail="Buoi hoc da thay doi.")
+        elapsed_min = (time.time() - active_session["started_ts"]) / 60.0
+        if db.has_checked_in(session_id, sid):
+            return {"ok": True, "already_checked_in": True}
+        att_status = "Di muon" if elapsed_min > LATE_AFTER_MINUTES else "Co mat"
+        is_new = db.mark_attendance(session_id, sid, payload.similarity, att_status, source="classroom_cam")
+    return {"ok": True, "is_new": is_new, "status": att_status}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.environ.get("SMART_ROOM_PORT", "8080"))
+    print(f"[SMART ROOM SERVER] Dashboard: http://localhost:{port}/dashboard")
+    print(f"[SMART ROOM SERVER] Check-in:  http://localhost:{port}/checkin")
+    uvicorn.run(app, host="0.0.0.0", port=port)
