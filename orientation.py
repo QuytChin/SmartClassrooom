@@ -35,10 +35,17 @@ def extract(result, width, height, min_face_px=48):
     faces = []
     for points, matrix in zip(result.face_landmarks, result.facial_transformation_matrixes):
         xy = np.array([(p.x * width, p.y * height) for p in points])
-        rotation = np.asarray(matrix)[:3, :3]
-        if (rotation.shape != (3, 3) or len(xy) < 468
-                or not np.isfinite(xy).all() or not np.isfinite(rotation).all()
-                or not np.allclose(rotation.T @ rotation, np.eye(3), atol=.05)
+        transform = np.asarray(matrix, dtype=float)
+        if (transform.shape != (4, 4) or len(xy) < 468
+                or not np.isfinite(xy).all() or not np.isfinite(transform).all()):
+            continue
+        linear = transform[:3, :3]
+        singular_values = np.linalg.svd(linear, compute_uv=False)
+        scale = float(np.mean(singular_values))
+        if (scale <= 1e-8 or np.max(singular_values) - np.min(singular_values) > .03 * scale):
+            continue
+        rotation = linear / scale
+        if (not np.allclose(rotation.T @ rotation, np.eye(3), atol=.03)
                 or np.linalg.det(rotation) <= 0):
             continue
         lo, hi = xy.min(axis=0), xy.max(axis=0)
