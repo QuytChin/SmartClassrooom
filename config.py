@@ -14,9 +14,9 @@ YUNET_MODEL_PATH = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
 SFACE_MODEL_PATH = MODELS_DIR / "face_recognition_sface_2021dec.onnx"
 FACE_LANDMARKER_PATH = MODELS_DIR / "face_landmarker.task"
 YOLO_HEAD_CAMERA_MODEL_PATH = Path(os.environ.get(
-    "SMART_ROOM_HEAD_MODEL", MODELS_DIR / "11n-head.pt"
+    "SMART_ROOM_HEAD_MODEL", MODELS_DIR / "yolo26n-head-person.pt"
 )).expanduser()
-YOLO_HEAD_IMAGE_MODEL_PATH = MODELS_DIR / "11s-head.pt"
+YOLO_HEAD_IMAGE_MODEL_PATH = YOLO_HEAD_CAMERA_MODEL_PATH
 YOLO_HEAD_CONF_THRESHOLD = 0.20
 
 # Cấu hình Camera & Cửa sổ

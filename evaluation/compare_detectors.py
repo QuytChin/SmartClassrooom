@@ -30,9 +30,13 @@ def count_people(model, rgb):
 
 
 def count_yolo_people(model, rgb, threshold):
-    result = model.predict(rgb, imgsz=640, classes=[0], conf=threshold,
-                           iou=.5, max_det=300, verbose=False)[0]
-    return len(result.boxes)
+    result = model.predict(rgb, imgsz=640, conf=threshold,
+                           iou=.65, max_det=700, verbose=False)[0]
+    names = model.names
+    if isinstance(names, list):
+        names = dict(enumerate(names))
+    person_ids = {int(k) for k, v in names.items() if str(v).lower() == "person"}
+    return sum(int(box.cls.item()) in person_ids for box in result.boxes)
 
 
 def compare(video, labels, output, yolo_threshold=.25, body_threshold=.25,
@@ -49,13 +53,13 @@ def compare(video, labels, output, yolo_threshold=.25, body_threshold=.25,
         raise ValueError("Ngưỡng phải trong khoảng 0,01–0,99.")
     if target != "visible_people":
         raise ValueError("Person comparison requires visible_people annotations.")
-    logs = {"YOLO11n-COCO-person": [], "EfficientDet-Lite2": []}
+    logs = {"YOLO26n-CrowdHuman-person": [], "EfficientDet-Lite2": []}
     cap = cv2.VideoCapture(str(video))
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
         if not cap.isOpened() or not math.isfinite(fps) or fps < 1:
             raise ValueError("Không mở được video hoặc thiếu FPS.")
-        model_path = Path(yolo_model) if yolo_model else Path(__file__).resolve().parents[1] / "yolo11n.pt"
+        model_path = Path(yolo_model) if yolo_model else Path(__file__).resolve().parents[1] / "models" / "yolo26n-head-person.pt"
         yolo = YOLO(str(model_path))
         with lite2(body_threshold) as body:
             for i in range(1, max(frames)+1):
@@ -67,7 +71,7 @@ def compare(video, labels, output, yolo_threshold=.25, body_threshold=.25,
                 rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
                 for name, threshold in zip(logs, (yolo_threshold, body_threshold)):
                     start = perf_counter()
-                    if name == "YOLO11n-COCO-person":
+                    if name == "YOLO26n-CrowdHuman-person":
                         n = count_yolo_people(yolo, rgb, threshold)
                     else:
                         n = count_people(body, rgb)
@@ -88,7 +92,7 @@ def compare(video, labels, output, yolo_threshold=.25, body_threshold=.25,
             writer.writerows(records)
         runs[name] = evaluate(labels, path)
         runs[name]["display_name"] = name
-    note = (f"\nĐếm người nhìn thấy trên toàn ảnh. Lượt 1 dùng YOLO11n COCO person ở {yolo_threshold}, "
+    note = (f"\nĐếm person boxes nhìn thấy trên toàn ảnh. Lượt 1 dùng YOLO26n CrowdHuman class person ở {yolo_threshold}, "
             f"lượt 2 dùng EfficientDet Lite2 person ở {body_threshold}. "
             "Chỉ chạy inference trên frame có nhãn, gồm lần gọi đầu. Không cộng hai số đếm.\n")
     (output / "comparison.md").write_text(markdown(runs) + note, encoding="utf-8")

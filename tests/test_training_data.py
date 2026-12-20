@@ -2,9 +2,11 @@ import csv
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
+import numpy as np
 
 from demo_lop_hoc import PersonDetector, parse_args
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
@@ -106,28 +108,44 @@ class UcoLaeoPreparationTests(unittest.TestCase):
 class DetectorCheckpointPathTests(unittest.TestCase):
     def test_cli_defaults_to_head_detector(self):
         with patch("sys.argv", ["demo_lop_hoc.py"]):
-            self.assertEqual(parse_args().model, "11n-head.pt")
+            self.assertEqual(parse_args().model, "yolo26n-head-person.pt")
 
     def test_detector_accepts_an_existing_explicit_checkpoint_path(self):
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "best.pt"
             checkpoint.write_bytes(b"test checkpoint placeholder")
             with patch("demo_lop_hoc.YOLO") as yolo:
-                yolo.return_value.names = {0: "head"}
+                yolo.return_value.names = {0: "head", 1: "person"}
                 detector = PersonDetector(str(checkpoint))
             yolo.assert_called_once_with(str(checkpoint.resolve()))
             self.assertIs(detector.detector, yolo.return_value)
 
-    def test_detector_accepts_yolo_coco_person_class_for_preview(self):
+    def test_detector_requires_joint_head_person_classes(self):
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "yolo26s.pt"
             checkpoint.write_bytes(b"test checkpoint placeholder")
             with patch("demo_lop_hoc.YOLO") as yolo:
-                yolo.return_value.names = {0: "person", 1: "bicycle"}
+                yolo.return_value.names = {0: "head", 1: "person"}
                 detector = PersonDetector(str(checkpoint))
-            self.assertEqual(detector.target_kind, "person")
-            self.assertEqual(detector.class_id, 0)
+            self.assertEqual(detector.target_kind, "head_person")
+            self.assertEqual(detector.class_ids, {"head": 0, "person": 1})
             self.assertFalse(detector.enable_roi_filter)
+            self.assertFalse(detector.enable_tiling)
+
+    def test_frame_uses_one_predict_call_for_both_classes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "best.pt"
+            checkpoint.write_bytes(b"test checkpoint placeholder")
+            with patch("demo_lop_hoc.YOLO") as yolo:
+                yolo.return_value.names = {0: "head", 1: "person"}
+                yolo.return_value.predict.return_value = [
+                    SimpleNamespace(boxes=[])
+                ]
+                detector = PersonDetector(str(checkpoint))
+                heads = detector.process(np.zeros((40, 60, 3), dtype=np.uint8))
+            self.assertEqual(heads, [])
+            self.assertEqual(detector.last_people, [])
+            yolo.return_value.predict.assert_called_once()
 
 
 if __name__ == "__main__":

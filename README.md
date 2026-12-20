@@ -6,7 +6,7 @@ Demo cục bộ để đếm vùng đầu trong luồng webcam/video bằng YOLO
 
 - Windows 11, Python 3.12 (môi trường hiện tại).
 - Cài dependency trong môi trường ảo: `python -m venv .venv`, sau đó kích hoạt môi trường và chạy `python -m pip install -r requirements_demo.txt`.
-- CLI mặc định dùng `models/11n-head.pt`, detector đầu người đã benchmark trên SCUT-HEAD. YOLO26s COCO đã được thử làm preview person nhưng chưa được fine-tune thành head detector; hiện không dùng làm model mặc định.
+- CLI mặc định dùng `models/yolo26n-head-person.pt`, checkpoint YOLO26n hai lớp Head/Person huấn luyện trên CrowdHuman. Mỗi frame gọi model một lần; chỉ box Head đi vào bộ đếm để không cộng trùng box người.
 
 ## Chạy
 
@@ -14,25 +14,24 @@ Demo cục bộ để đếm vùng đầu trong luồng webcam/video bằng YOLO
 python demo_lop_hoc.py                         # tự tìm webcam
 python demo_lop_hoc.py --source 1              # chọn camera index 1
 python demo_lop_hoc.py --source .\sample.mp4   # chạy video file
-python demo_lop_hoc.py --source .\sample.mp4 --headless --model 11n-head.pt --confidence 0.10 --imgsz 640
-python demo_lop_hoc.py --source .\sample.mp4 --headless --model 11n-head.pt --confidence 0.10 --imgsz 960
+python demo_lop_hoc.py --source .\sample.mp4 --headless --model yolo26n-head-person.pt --confidence 0.15 --imgsz 640
+python demo_lop_hoc.py --source .\sample.mp4 --headless --model yolo26n-head-person.pt --confidence 0.15 --imgsz 960
 python demo_lop_hoc.py --source camera --max-frames 90       # webcam smoke/short preview
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess original --frame-log outputs/original.csv
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess clahe --frame-log outputs/clahe.csv
 ```
 
-Lệnh train head detector có thể đổi initial weights bằng `--model` và dataset bằng `--data`. YOLO26s được giữ làm ứng viên nghiên cứu nhưng lượt train CPU đã tạm dừng trước khi hoàn thành epoch đầu; chưa có checkpoint hay kết quả validation.
+Weights hai lớp hiện tại lấy từ model card CrowdHuman; benchmark công bố trên đó là tự báo cáo và chưa đại diện cho lớp học của nhóm. Dataset CrowdHuman chỉ dùng cho nghiên cứu/giáo dục phi thương mại và ảnh gốc không được phân phối lại.
 
 ```powershell
 python training/prepare_scut_head_combined.py --openimages .codex-build/openimages_head_v1 --ucolaeo .codex-build/ucolaeo_head_v2 --ucolaeo-frame-stride 5 --output .codex-build/scut_head_combined_v4
 python training/train_head_detector.py --model models/yolo26s.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo26s_heads_v4_640_e10
-python training/train_head_detector.py --model models/11n-head.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo11n_heads_v4_640_e10
 ```
 
 After a candidate is selected using validation only, evaluate the held-out Hollywood movie groups with:
 
 ```powershell
-python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/hollywood_heads_v1 --split test --model 11n-head.pt --confidence 0.10 --imgsz 960 --output outputs/hollywood_11n_test.csv
+python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/hollywood_heads_v1 --split test --model yolo26n-head-person.pt --confidence 0.15 --imgsz 640 --output outputs/hollywood_yolo26n_test.csv
 ```
 
 For a trained candidate, pass its checkpoint path (for example `.codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt`) to `--model`. Do not use the Hollywood test split for confidence or preprocessing selection.
@@ -109,7 +108,7 @@ Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một ngườ
 - Audit trạng thái tiêu chí: [results/final_acceptance_audit.md](results/final_acceptance_audit.md).
 - Bảng theo dõi agents: [tools/README.md](tools/README.md); trạng thái được worker cập nhật thủ công.
 - Hướng đầu chưa có accuracy/macro-F1 trên nhãn hướng. Độ phủ ghép mặt thấp trên SCUT, xem `results/pose.md`.
-- Đối chứng person dùng YOLO11 COCO person và EfficientDet Lite2 trên MOT17-09, xem [kết quả](results/mot17_09.md). Đây là phố ngoài trời, không thay thế video lớp.
+- Kết quả YOLO11 trong `results/` là benchmark lịch sử; runtime đã chuyển sang checkpoint YOLO26n Head/Person. MOT17-09 là phố ngoài trời, không thay thế video lớp.
 - Hiện có code và báo cáo phân tích Markdown. Slide, DOCX/PDF và ZIP được hoãn theo chỉ đạo hiện tại của người dùng.
 - Không suy luận sự tập trung, cảm xúc, ý định hoặc danh tính.
 

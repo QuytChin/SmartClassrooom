@@ -215,13 +215,24 @@ def _detect_yolo_heads(
     if yolo_model is None:
         return []
     h, w = bgr_frame.shape[:2]
+    names = yolo_model.names
+    if isinstance(names, list):
+        names = dict(enumerate(names))
+    head_ids = {int(k) for k, v in names.items() if str(v).strip().lower() == "head"}
+    person_ids = {int(k) for k, v in names.items() if str(v).strip().lower() == "person"}
+    if len(head_ids) != 1 or len(person_ids) != 1:
+        raise ValueError(f"SMART ROOM cần model YOLO26n có đúng lớp head và person: {names}")
     res = yolo_model.predict(
-        bgr_frame, imgsz=640, classes=[0], conf=conf, iou=0.45, max_det=200, verbose=False
+        bgr_frame, imgsz=640, conf=conf, iou=0.65, max_det=700, verbose=False
     )[0]
     if res.boxes is None or len(res.boxes) == 0:
         return []
     heads = []
-    for box, score in zip(res.boxes.xyxy.cpu().numpy(), res.boxes.conf.cpu().numpy()):
+    for box in res.boxes:
+        if int(box.cls.item()) not in head_ids:
+            continue
+        score = float(box.conf.item())
+        box = box.xyxy[0].cpu().numpy()
         x1 = max(0, int(round(float(box[0]))))
         y1 = max(0, int(round(float(box[1]))))
         x2 = min(w - 1, int(round(float(box[2]))))
@@ -479,7 +490,7 @@ def main() -> None:
                 # 1. Tiền xử lý ảnh số (CIELAB Adaptive Gamma + CLAHE)
                 enhanced_bgr, enhance_info = preprocessor.enhance_illumination(frame)
 
-                # 2. Phát hiện đa khuôn mặt (YuNet) + đầu người toàn lớp (YOLO 11n-head mỗi 2 frame)
+                # 2. Phát hiện khuôn mặt YuNet + YOLO26n Head/Person trong một lượt predict
                 raw_detections = face_engine.detect_faces(enhanced_bgr)
                 face_detections = [
                     det for det in raw_detections

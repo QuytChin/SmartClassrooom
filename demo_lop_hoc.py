@@ -59,7 +59,7 @@ class PersonDetector:
 
     def __init__(
         self,
-        model_name="11n-head.pt",
+        model_name="yolo26n-head-person.pt",
         enable_roi_filter=True,
         enable_tiling=True,
     ):
@@ -80,30 +80,28 @@ class PersonDetector:
                 raise FileNotFoundError(f"Weights không tồn tại: {model_path}")
             print(f"Dang tai weights {model_name} tu Hugging Face...")
             from huggingface_hub import hf_hub_download
-
-            hf_hub_download(
-                "wesjos/YOLO-head-detection",
-                model_name,
-                local_dir=str(model_path.parent),
-            )
+            if model_name == "yolo26n-head-person.pt":
+                hf_hub_download(
+                    "wesjos/YOLO26n-Crowdhuman-Head-FullBody-Detection",
+                    "best.pt", local_dir=str(model_path.parent),
+                )
+                (model_path.parent / "best.pt").replace(model_path)
+            else:
+                hf_hub_download("wesjos/YOLO-head-detection", model_name,
+                                local_dir=str(model_path.parent))
         self.detector = YOLO(str(model_path))
         names = self.detector.names
-        if len(names) == 1:
-            self.class_id = next(iter(names))
-            self.target_kind = "head"
-        else:
-            person_classes = [
-                class_id for class_id, name in names.items()
-                if str(name).strip().lower() == "person"
-            ]
-            if len(person_classes) != 1:
-                raise ValueError(
-                    f"Weights cần là detector một lớp head hoặc có đúng một lớp person: {names}"
-                )
-            self.class_id = person_classes[0]
-            self.target_kind = "person"
-            # The morphology filter was designed for head crops, not full-body boxes.
-            self.enable_roi_filter = False
+        if isinstance(names, list):
+            names = dict(enumerate(names))
+        self.class_ids = {str(name).strip().lower(): int(class_id)
+                          for class_id, name in names.items()}
+        if not {"head", "person"}.issubset(self.class_ids):
+            raise ValueError(f"YOLO26n weights cần có lớp head và person: {names}")
+        self.target_kind = "head_person"
+        self.last_people = []
+        # Filters and tile crops can break aligned head/person detections.
+        self.enable_roi_filter = False
+        self.enable_tiling = False
 
     def __enter__(self):
         return self
@@ -190,26 +188,31 @@ class PersonDetector:
             )
 
         detections = []
+        people = []
         for tile_index, (tile_start, top, right, bottom) in enumerate(crops):
             tile = rgb_frame[top:bottom, tile_start:right].copy()
             tile = self._enhance_tile(tile, preprocess)
             result = self.detector.predict(
                 cv2.cvtColor(tile, cv2.COLOR_RGB2BGR),
                 imgsz=imgsz,
-                classes=[self.class_id],
                 conf=confidence,
                 iou=0.5,
-                max_det=300,
+                max_det=700,
                 verbose=False,
             )[0]
-            for box, score in zip(
-                result.boxes.xyxy.cpu().numpy(),
-                result.boxes.conf.cpu().numpy(),
-            ):
-                x1 = max(0, tile_start + int(box[0]))
-                y1 = max(0, top + int(box[1]))
-                x2 = min(width - 1, tile_start + int(box[2]))
-                y2 = min(height - 1, top + int(box[3]))
+            for box in result.boxes:
+                class_id = int(box.cls.item())
+                kind = "head" if class_id == self.class_ids["head"] else (
+                    "person" if class_id == self.class_ids["person"] else None
+                )
+                if kind is None:
+                    continue
+                coords = box.xyxy[0].cpu().numpy()
+                score = float(box.conf.item())
+                x1 = max(0, tile_start + int(coords[0]))
+                y1 = max(0, top + int(coords[1]))
+                x2 = min(width - 1, tile_start + int(coords[2]))
+                y2 = min(height - 1, top + int(coords[3]))
                 if (
                     x2 > x1
                     and y2 > y1
@@ -218,10 +221,10 @@ class PersonDetector:
                         or self._validate_head_roi(rgb_frame, (x1, y1, x2, y2))
                     )
                 ):
-                    detections.append(
-                        ((x1, y1, x2, y2), float(score), tile_index)
-                    )
+                    target = detections if kind == "head" else people
+                    target.append(((x1, y1, x2, y2), float(score), tile_index))
 
+        self.last_people = self._suppress_duplicate_boxes(people)
         return self._suppress_duplicate_boxes(detections)
 
     @staticmethod
@@ -260,45 +263,6 @@ class PersonDetector:
                 continue
             kept.append(detection)
         return [(box, score) for box, score, _ in kept]
-
-
-class BodyDetector:
-    """Detect full people in a still image using the COCO person class."""
-
-    def __init__(self):
-        print("Dang tai mo hinh nhan dien than nguoi (chi can tai mot lan)...")
-        self.detector = YOLO("yolo11n.pt")
-        if 0 not in self.detector.names:
-            raise ValueError(
-                f"Mô hình thân người không có lớp person: {self.detector.names}"
-            )
-
-    def process(self, rgb_frame):
-        result = self.detector.predict(
-            cv2.cvtColor(rgb_frame, cv2.COLOR_RGB2BGR),
-            imgsz=640,
-            classes=[BODY_CLASS_ID],
-            conf=BODY_SCORE_THRESHOLD,
-            iou=0.45,
-            max_det=300,
-            verbose=False,
-        )[0]
-        if result.boxes is None:
-            return []
-
-        height, width = rgb_frame.shape[:2]
-        detections = []
-        for box, score in zip(
-            result.boxes.xyxy.cpu().numpy(),
-            result.boxes.conf.cpu().numpy(),
-        ):
-            x1 = max(0, int(box[0]))
-            y1 = max(0, int(box[1]))
-            x2 = min(width - 1, int(box[2]))
-            y2 = min(height - 1, int(box[3]))
-            if x2 - x1 >= 8 and y2 - y1 >= 8:
-                detections.append(((x1, y1, x2, y2), float(score)))
-        return detections
 
 
 class PersonTracker:
@@ -548,11 +512,13 @@ def _head_is_inside_person(head_box, person_box):
 
 def count_people_in_image(image, body_detector, head_detector):
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    body_detections = body_detector.process(rgb)
     head_detections = head_detector.process(
         rgb,
         confidence=HEAD_IMAGE_SCORE_THRESHOLD,
     )
+    body_detections = [
+        (box, score) for box, score, _ in head_detector.last_people
+    ]
     extra_head_detections = [
         detection
         for detection in head_detections
@@ -653,7 +619,7 @@ def load_image_for_count(
     if body_detector_holder["value"] is None:
         body_detector_holder["value"] = BodyDetector()
     if head_detector_holder["value"] is None:
-        head_detector_holder["value"] = PersonDetector("11s-head.pt")
+        head_detector_holder["value"] = PersonDetector()
     return count_people_in_image(
         image,
         body_detector_holder["value"],
@@ -723,8 +689,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Đếm vùng đầu trong webcam hoặc video cục bộ.")
     parser.add_argument("--source", default="camera", help="camera, chỉ số camera, hoặc đường dẫn video")
     parser.add_argument(
-        "--model", default="11n-head.pt",
-        help="Checkpoint detector đầu (mặc định: 11n-head.pt)",
+        "--model", default="yolo26n-head-person.pt",
+        help="Checkpoint YOLO26n hai lớp Head/Person",
     )
     parser.add_argument("--confidence", type=float, default=HEAD_SCORE_THRESHOLD)
     parser.add_argument(
@@ -792,10 +758,6 @@ def main():
         )
     except (ValueError, OSError, RuntimeError, EOFError) as error:
         raise SystemExit(f"Không tải được model {args.model}: {error}") from None
-    if person_detector.target_kind == "person" and args.pose:
-        raise SystemExit(
-            "--pose cần head detector; model COCO person chỉ dùng preview đếm người."
-        )
     is_camera = args.source == "camera" or args.source.isdigit()
     if args.source.isdigit():
         camera_index = int(args.source)
@@ -1066,7 +1028,7 @@ def main():
                     overlay = frame.copy()
                     cv2.rectangle(overlay, (12, 12), (530, 255), (20, 28, 40), -1)
                     cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
-                    noun = "nguoi COCO" if person_detector.target_kind == "person" else "dau nguoi"
+                    noun = "dau nguoi"
                     draw_text(frame, f"CLASSROOM | DEM {noun.upper()}", (24, 38), (90, 220, 255), 0.62, 2)
                     draw_text(frame, f"So {noun}: {person_count}", (24, 68), scale=0.7, thickness=2)
                     draw_text(frame, f"So trung binh: {average_count:.1f} | Cao nhat: {stats['person_max']}", (24, 96))

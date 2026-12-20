@@ -40,7 +40,7 @@ def read_run(path):
         "count_gt_bands": {band: stats(indices) for band, indices in bands.items()},
         "preprocess": rows[0]["preprocess"] if rows else None,
         "confidence": float(rows[0]["confidence"]) if rows and rows[0].get("confidence") else None,
-        "model": rows[0].get("model", "11n-head.pt" if "11n" in Path(path).stem else "v8s-head.pt") if rows else None,
+        "model": rows[0].get("model", "yolo26n-head-person.pt" if "yolo26n" in Path(path).stem else "unknown") if rows else None,
     }
 
 

@@ -9,13 +9,13 @@ from ultralytics import YOLO
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path(".codex-build/scut_head_yolo/dataset.yaml"))
-    parser.add_argument("--model", type=Path, default=Path("models/11n-head.pt"))
+    parser.add_argument("--model", type=Path, default=Path("models/yolo26n-head-person.pt"))
     parser.add_argument("--epochs", type=int, default=80)
     parser.add_argument("--imgsz", type=int, default=960)
     parser.add_argument("--batch", type=int, default=2)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=2026)
-    parser.add_argument("--name", default="scut_11n_960")
+    parser.add_argument("--name", default="yolo26n_head_person")
     args = parser.parse_args()
     if not args.data.is_file() or not args.model.is_file():
         parser.error("Thiếu dataset YAML hoặc weights khởi tạo.")
