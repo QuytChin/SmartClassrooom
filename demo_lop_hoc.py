@@ -919,9 +919,9 @@ def main():
                         draw_text(
                             frame,
                             (
-                                f"ID {person['id']}: {person['score']:.0%}"
+                                f"Phat hien {person['score']:.0%}"
                                 if person["detected"]
-                                else f"ID {person['id']}: Uoc luong"
+                                else "Uoc luong tam thoi"
                             ),
                             (x1, max(24, y1 - 8)),
                             color=color,
