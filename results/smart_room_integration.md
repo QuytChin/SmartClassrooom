@@ -23,3 +23,4 @@ No public face collection or identity training was performed. Identity comes fro
 ## Run configuration
 
 Set `SMART_ROOM_HEAD_MODEL` to the local best checkpoint path to use the fine-tuned detector in SMART ROOM after evaluation. Keep server tokens private. Use `CAMERA_CLASSROOM_GUIDE.md` for the three-terminal local runbook.
+- Live in-process API smoke check with a disposable SQLite DB: anonymous dashboard `401`, authorized teacher dashboard `200`, camera observation without Bearer token `401`, QR endpoint without staff credentials `401`. The temporary DB is under ignored `.codex-build`.
