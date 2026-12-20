@@ -14,38 +14,31 @@ Demo cục bộ để đếm vùng đầu trong luồng webcam/video bằng YOLO
 python demo_lop_hoc.py                         # tự tìm webcam
 python demo_lop_hoc.py --source 1              # chọn camera index 1
 python demo_lop_hoc.py --source .\sample.mp4   # chạy video file
-python demo_lop_hoc.py --source .\sample.mp4 --headless --model yolo26n-head-person.pt --confidence 0.15 --imgsz 640
-python demo_lop_hoc.py --source .\sample.mp4 --headless --model yolo26n-head-person.pt --confidence 0.15 --imgsz 960
+python demo_lop_hoc.py --source .\sample.mp4 --headless --model yolo26n-head-person.pt --confidence 0.05 --imgsz 960
 python demo_lop_hoc.py --source camera --max-frames 90       # webcam smoke/short preview
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess original --frame-log outputs/original.csv
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess clahe --frame-log outputs/clahe.csv
 ```
 
-Weights hai lớp hiện tại lấy từ model card CrowdHuman; benchmark công bố trên đó là tự báo cáo và chưa đại diện cho lớp học của nhóm. Dataset CrowdHuman chỉ dùng cho nghiên cứu/giáo dục phi thương mại và ảnh gốc không được phân phối lại.
+Weights khởi tạo hai lớp lấy từ model card CrowdHuman; checkpoint fine-tune của nhóm (nếu giữ lại) cũng kế thừa điều kiện phi thương mại. Benchmark trên model card là tự báo cáo, chưa đại diện lớp học của nhóm. Ảnh CrowdHuman không được phân phối lại.
 
 ```powershell
-python training/prepare_scut_head_combined.py --openimages .codex-build/openimages_head_v1 --ucolaeo .codex-build/ucolaeo_head_v2 --ucolaeo-frame-stride 5 --output .codex-build/scut_head_combined_v4
-python training/train_head_detector.py --model models/yolo26s.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo26s_heads_v4_640_e10
+python training/prepare_openimages_head_person.py --source .codex-build/openimages_head_v2 --output .codex-build/openimages_head_person_v1
+python training/train_head_detector.py --model models/yolo26n-head-person.pt --data .codex-build/openimages_head_person_v1/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo26n_head_person_openimages_v1
 ```
 
-After a candidate is selected using validation only, evaluate the held-out Hollywood movie groups with:
-
-```powershell
-python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/hollywood_heads_v1 --split test --model yolo26n-head-person.pt --confidence 0.15 --imgsz 640 --output outputs/hollywood_yolo26n_test.csv
-```
-
-For a trained candidate, pass its checkpoint path (for example `.codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt`) to `--model`. Do not use the Hollywood test split for confidence or preprocessing selection.
+For a trained candidate, pass `.codex-build/training_runs/yolo26n_head_person_openimages_v1/weights/best.pt` to `--model`. The Open Images validation split is used for training diagnostics; choose runtime thresholds on SCUT Part A validation only, then report the held-out SCUT test splits once.
 
 SCUT Part B's official held-out test split can be prepared separately and evaluated with:
 
 ```powershell
 python training/prepare_scut_part_b_test.py
-python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/scut_part_b_test_v1 --split test --model .codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt --confidence 0.10 --imgsz 640 --output outputs/scut_b_yolo26s_test.csv
+python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/scut_part_b_test_v1 --split test --model .codex-build/training_runs/yolo26n_head_person_openimages_v1/weights/best.pt --confidence 0.05 --imgsz 960 --output outputs/scut_b_yolo26n_test.csv
 ```
 
 Chọn camera trong cửa sổ; `C` thử camera kế tiếp, `I`/nút NAP ANH chọn ảnh tĩnh, `Q` hoặc `Esc` kết thúc. `--confidence`, `--imgsz`, `--model`, `--output` và `--frame-log` cho phép đặt ngưỡng, kích thước inference, weights và nơi xuất CSV. Mặc định ghi thống kê phiên và log từng frame vào `outputs/`. `--max-frames N` tự dừng sau N frame nguồn, hữu ích cho smoke test webcam có giới hạn; `--headless` không mở cửa sổ và phù hợp với video file.
 
-`--no-roi-filter` bỏ bước threshold/morphology trong từng box; `--no-tiling` bỏ crop chồng lấp tự động cho ảnh rộng. Mặc định giữ cả hai để khớp cấu hình benchmark chính; ablation trên validation xem tại [results/roi_filter_tiling_ablation.md](results/roi_filter_tiling_ablation.md).
+YOLO26n chạy một lần trên toàn frame, không tiled crop và không áp dụng morphology hậu kỳ lên box. Cả hai lớp được giải mã từ cùng output; bộ đếm đầu chỉ dùng class Head.
 
 Để đối chiếu với nhãn thủ công CSV (`frame,count_gt`):
 
@@ -72,7 +65,7 @@ Sampling manifest chỉ chứa frame ID, không chứa nhãn cũ. Công cụ bá
 
 ## Vùng quan sát
 
-Thêm `--region "0.1,0,0.9,1"` vào cả lệnh chạy camera/video và lệnh gán nhãn để bỏ 10% chiều rộng ở mỗi bên. Bốn số lần lượt là trái, trên, phải, dưới theo tỷ lệ từ góc trên trái ảnh gốc. Mặc định dùng toàn ảnh. Chọn vùng hẹp sẽ tắt lật webcam và vẽ viền vàng. Mô hình vẫn xử lý toàn ảnh. Chỉ đầu có tâm trong vùng mới được đưa vào số đếm, tracking và phân nhóm hướng. Tùy chọn này độc lập với bộ lọc hình thái `--no-roi-filter`.
+Thêm `--region "0.1,0,0.9,1"` vào cả lệnh chạy camera/video và lệnh gán nhãn để bỏ 10% chiều rộng ở mỗi bên. Bốn số lần lượt là trái, trên, phải, dưới theo tỷ lệ từ góc trên trái ảnh gốc. Mặc định dùng toàn ảnh. Chọn vùng hẹp sẽ tắt lật webcam và vẽ viền vàng. Mô hình vẫn xử lý toàn ảnh. Chỉ đầu có tâm trong vùng mới được đưa vào số đếm, tracking và phân nhóm hướng.
 
 ## Ổn định số đếm
 
@@ -101,7 +94,7 @@ Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một ngườ
 - Khi tắt nhánh hướng hoặc thiếu hiệu chuẩn, mọi đầu phát hiện đều thuộc nhóm chưa xác định.
 - Có benchmark trên SCUT-HEAD Part A test split 500 ảnh. Chưa có video lớp học của project để kiểm tra generalization ngoài bộ dữ liệu.
 - Bảng kết quả và ghi chú phân tích: [results/analysis.md](results/analysis.md); metrics máy đọc được: [results/scut_head_part_a_test.json](results/scut_head_part_a_test.json).
-- Ablation ROI segmentation/morphology và tiling trên validation: [results/roi_filter_tiling_ablation.md](results/roi_filter_tiling_ablation.md).
+- Ablation ROI segmentation/morphology và tiling trong `results/roi_filter_tiling_ablation.md` chỉ áp dụng cho detector một lớp lịch sử; YOLO26n hiện chạy một lượt toàn ảnh và không dùng hai bộ lọc đó.
 - Ablation kích thước inference YOLO trên validation: [results/input_size_validation.md](results/input_size_validation.md).
 - Kết quả smoke webcam, không phải ground truth lớp học: [results/webcam_smoke.md](results/webcam_smoke.md).
 - Kết quả đối chứng người trên video MOT17-09: [results/mot17_09.md](results/mot17_09.md). Đây là cảnh ngoài trời.

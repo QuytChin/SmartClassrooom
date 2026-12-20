@@ -56,7 +56,7 @@
 
   <div class="kpis">
     <div class="kpi"><div class="kpi-label">Đã Check-in (1:1)</div><div class="kpi-val" id="kpiChecked">0/0</div></div>
-    <div class="kpi"><div class="kpi-label">Sĩ số Camera lớp</div><div class="kpi-val" id="kpiObserved">0</div></div>
+    <div class="kpi"><div class="kpi-label">Đầu / Người (Camera lớp)</div><div class="kpi-val" id="kpiObserved">0 / 0</div></div>
     <div class="kpi"><div class="kpi-label">Tập trung / Lệch-cúi</div><div class="kpi-val" id="kpiPose">0 / 0</div></div>
     <div class="kpi"><div class="kpi-label">Trạng thái Camera lớp</div><div class="kpi-val" id="kpiCam" style="font-size:15px;margin-top:10px;">Offline</div></div>
   </div>
@@ -162,7 +162,7 @@
         document.getElementById("sessionInfo").textContent =
           `Phiên #${d.session.id} | Lớp: ${d.session.class_name} | Bắt đầu: ${d.session.started_at}`;
         document.getElementById("kpiChecked").textContent = `${d.checked_in_count}/${d.total_registered}`;
-        document.getElementById("kpiObserved").textContent = `${d.classroom.observed_count}`;
+        document.getElementById("kpiObserved").textContent = `${d.classroom.observed_count} / ${d.classroom.person_count ?? 0}`;
         document.getElementById("kpiPose").textContent = `${d.classroom.facing} / ${d.classroom.distracted}`;
         document.getElementById("kpiCam").innerHTML = d.classroom.camera_online
           ? `<span class="badge badge-ok">Online (${d.classroom.fps} FPS)</span>`

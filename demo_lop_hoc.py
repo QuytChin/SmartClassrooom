@@ -30,8 +30,8 @@ import numpy as np
 from ultralytics import YOLO
 
 
-HEAD_SCORE_THRESHOLD = 0.10
-HEAD_IMAGE_SCORE_THRESHOLD = 0.15
+HEAD_SCORE_THRESHOLD = 0.05
+HEAD_IMAGE_SCORE_THRESHOLD = 0.05
 HEAD_CLASS_ID = 0
 BODY_SCORE_THRESHOLD = 0.20
 BODY_CLASS_ID = 0
@@ -93,10 +93,11 @@ class PersonDetector:
         names = self.detector.names
         if isinstance(names, list):
             names = dict(enumerate(names))
+        normalized_names = [str(name).strip().lower() for name in names.values()]
         self.class_ids = {str(name).strip().lower(): int(class_id)
                           for class_id, name in names.items()}
-        if not {"head", "person"}.issubset(self.class_ids):
-            raise ValueError(f"YOLO26n weights cần có lớp head và person: {names}")
+        if len(names) != 2 or set(normalized_names) != {"head", "person"}:
+            raise ValueError(f"YOLO26n weights cần đúng hai lớp head và person: {names}")
         self.target_kind = "head_person"
         self.last_people = []
         # Filters and tile crops can break aligned head/person detections.
@@ -510,30 +511,23 @@ def _head_is_inside_person(head_box, person_box):
     )
 
 
-def count_people_in_image(image, body_detector, head_detector):
+def count_people_in_image(image, detector):
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    head_detections = head_detector.process(
+    head_detections = detector.process(
         rgb,
         confidence=HEAD_IMAGE_SCORE_THRESHOLD,
     )
-    body_detections = [
-        (box, score) for box, score, _ in head_detector.last_people
-    ]
-    extra_head_detections = [
-        detection
-        for detection in head_detections
-        if not any(
-            _head_is_inside_person(detection[0], person_box)
-            for person_box, _ in body_detections
-        )
-    ]
-    detections = body_detections + extra_head_detections
+    person_detections = list(detector.last_people)
     result = image.copy()
-    for (x1, y1, x2, y2), score in detections:
+    for (x1, y1, x2, y2), score in person_detections:
+        cv2.rectangle(result, (x1, y1), (x2, y2), (30, 185, 255), 1)
+        draw_text(result, f"PERSON {score:.0%}", (x1, min(result.shape[0] - 8, y2 + 18)),
+                  (30, 185, 255), 0.42, 1)
+    for (x1, y1, x2, y2), score in head_detections:
         cv2.rectangle(result, (x1, y1), (x2, y2), (0, 210, 100), 2)
         draw_text(
             result,
-            f"THAN {score:.0%}",
+            f"HEAD {score:.0%}",
             (x1, max(24, y1 - 8)),
             color=(0, 210, 100),
         )
@@ -568,7 +562,7 @@ def count_people_in_image(image, body_detector, head_detector):
     )
     draw_text(
         result,
-        "QUET THAN NGUOI",
+        "YOLO26n HEAD / PERSON",
         (panel_left + 12, 42),
         (90, 220, 255),
         0.62,
@@ -576,53 +570,31 @@ def count_people_in_image(image, body_detector, head_detector):
     )
     draw_text(
         result,
-        "SO SINH VIEN",
-        (panel_left + 12, 92),
-        scale=0.62,
-        thickness=2,
-    )
-    count_text = str(len(detections))
-    count_size = cv2.getTextSize(
-        count_text,
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1.35,
-        3,
-    )[0]
-    count_x = panel_right - count_size[0] - 18
-    draw_text(
-        result,
-        count_text,
-        (count_x, 108),
+        f"HEAD: {len(head_detections)}    PERSON: {len(person_detections)}",
+        (panel_left + 12, 102),
         (90, 220, 255),
-        1.35,
-        3,
+        0.68,
+        2,
     )
     draw_text(
         result,
-        "DA QUET THAN NGUOI",
+        "Hai lop hien thi rieng, khong cong chung",
         (panel_left + 12, panel_bottom - 18),
         (120, 235, 170),
         0.48,
         1,
     )
-    return result, len(detections)
+    return result, len(head_detections), len(person_detections)
 
 
-def load_image_for_count(
-    path,
-    body_detector_holder,
-    head_detector_holder,
-):
+def load_image_for_count(path, head_detector_holder):
     image = cv2.imread(path)
     if image is None:
         raise ValueError(f"Không đọc được ảnh: {path}")
-    if body_detector_holder["value"] is None:
-        body_detector_holder["value"] = BodyDetector()
     if head_detector_holder["value"] is None:
         head_detector_holder["value"] = PersonDetector()
     return count_people_in_image(
         image,
-        body_detector_holder["value"],
         head_detector_holder["value"],
     )
 
@@ -667,15 +639,15 @@ def save_session(stats, started_at, duration_seconds, output_path=None):
     path = Path(output_path or (Path(__file__).resolve().parent / "outputs" / "classroom_count_stats.csv"))
     path.parent.mkdir(parents=True, exist_ok=True)
     exists = path.exists()
-    fields = ["thoi_diem", "thoi_luong_phut", "so_nguoi_trung_binh",
-              "so_nguoi_cao_nhat"]
+    fields = ["thoi_diem", "thoi_luong_phut", "head_count_tb", "head_count_max",
+              "person_count_tb", "person_count_max"]
     row = {
         "thoi_diem": started_at.strftime("%Y-%m-%d %H:%M:%S"),
         "thoi_luong_phut": round(duration_seconds / 60, 2),
-        "so_nguoi_trung_binh": round(
-            stats["person_total"] / max(stats["frame_count"], 1), 2
-        ),
-        "so_nguoi_cao_nhat": stats["person_max"],
+        "head_count_tb": round(stats["head_total"] / max(stats["frame_count"], 1), 2),
+        "head_count_max": stats["head_max"],
+        "person_count_tb": round(stats["person_total"] / max(stats["frame_count"], 1), 2),
+        "person_count_max": stats["person_max"],
     }
     with path.open("a", newline="", encoding="utf-8-sig") as file:
         writer = csv.DictWriter(file, fieldnames=fields)
@@ -692,11 +664,11 @@ def parse_args():
         "--model", default="yolo26n-head-person.pt",
         help="Checkpoint YOLO26n hai lớp Head/Person",
     )
-    parser.add_argument("--confidence", type=float, default=HEAD_SCORE_THRESHOLD)
+    parser.add_argument("--confidence", type=float, default=0.05)
     parser.add_argument(
         "--imgsz",
         type=int,
-        default=640,
+        default=960,
         help="Kích thước inference YOLO; tăng để thử đầu nhỏ, đổi lại tốc độ",
     )
     parser.add_argument("--preprocess", choices=("original", "gaussian3", "gaussian5", "gamma", "clahe", "adaptive"), default="original")
@@ -782,15 +754,17 @@ def main():
         raise SystemExit("Không tìm thấy camera. Thử --source 0 hoặc mở video bằng --source <đường_dẫn>.")
     image_frame = None
     image_name = ""
-    body_detector_holder = {"value": None}
     head_detector_holder = {"value": None}
 
-    stats = {"person_total": 0, "person_max": 0, "frame_count": 0}
+    stats = {"head_total": 0, "head_max": 0,
+             "person_total": 0, "person_max": 0, "frame_count": 0}
     blank_dark_frames = 0
     camera_signal_warning = False
     camera_properties_reported = False
     tracker = PersonTracker()
     count_filter = TemporalCountFilter(args.median_window)
+    person_class_tracker = PersonTracker()
+    person_count_filter = TemporalCountFilter(args.median_window)
     started_clock = time.monotonic()
     started_at = datetime.now()
     fullscreen = True
@@ -841,6 +815,8 @@ def main():
         frame_log,
         fieldnames=[
             "frame", "timestamp_seconds", "detected_count", "smoothed_count",
+            "detected_head_count", "detected_person_count", "head_count", "person_count",
+            "confirmed_head_tracks", "confirmed_person_tracks",
             "inference_ms", "processing_fps", "width", "height", "source",
             "source_fps_reported", "model", "confidence", "imgsz", "preprocess",
             "roi_filter", "tiling", "window_fullscreen",
@@ -910,13 +886,16 @@ def main():
                     previous_frame_started = now
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     inference_started = time.perf_counter()
-                    person_detections = detector.process(
+                    head_detections = detector.process(
                         rgb,
                         confidence=args.confidence,
                         preprocess=args.preprocess,
                         imgsz=args.imgsz,
                     )
-                    person_detections = args.region.select(person_detections, width, height)
+                    head_detections = args.region.select(head_detections, width, height)
+                    class_person_detections = args.region.select(
+                        detector.last_people, width, height
+                    )
                     inference_ms = (time.perf_counter() - inference_started) * 1000
                     pose_start = time.perf_counter()
                     faces = detect_faces(rgb) if detect_faces else []
@@ -927,7 +906,7 @@ def main():
                         if profile["size"] != [width, height]:
                             active_profile = None
                             pose_status = "size_mismatch"
-                    head_pose = orientation.classify_heads(person_detections, faces, active_profile)
+                    head_pose = orientation.classify_heads(head_detections, faces, active_profile)
                     groups = orientation.summarize_predictions(head_pose)
                     pose_ms = (time.perf_counter() - pose_start) * 1000
                     source_frame_index += 1
@@ -947,36 +926,56 @@ def main():
                                 "region": str(args.region), "target": "heads",
                             })
                         pose_log.flush()
-                    tracked_people = tracker.update(person_detections, source_time)
-                    visible_people = [
-                        person for person in tracked_people if person["detected"]
+                    tracked_heads = tracker.update(head_detections, source_time)
+                    visible_heads = [head for head in tracked_heads if head["detected"]]
+                    confirmed_heads = [
+                        head for head in visible_heads
+                        if head["hits"] >= MIN_TRACK_HITS
+                        and 0 <= tracker._center(head["box"])[0] < width
+                        and 0 <= tracker._center(head["box"])[1] < height
                     ]
-                    confirmed_people = [
-                        person
-                        for person in visible_people
+                    tracked_class_people = person_class_tracker.update(
+                        class_person_detections, source_time
+                    )
+                    visible_class_people = [
+                        person for person in tracked_class_people if person["detected"]
+                    ]
+                    confirmed_class_people = [
+                        person for person in visible_class_people
                         if person["hits"] >= MIN_TRACK_HITS
-                        and 0 <= tracker._center(person["box"])[0] < width
-                        and 0 <= tracker._center(person["box"])[1] < height
+                        and 0 <= person_class_tracker._center(person["box"])[0] < width
+                        and 0 <= person_class_tracker._center(person["box"])[1] < height
                     ]
-                    person_count = count_filter.estimate(
-                        len(person_detections), len(confirmed_people), args.smoothing
+                    head_count = count_filter.estimate(
+                        len(head_detections), len(confirmed_heads), args.smoothing
+                    )
+                    person_count = person_count_filter.estimate(
+                        len(class_person_detections), len(confirmed_class_people), args.smoothing
                     )
                     stats["frame_count"] += 1
+                    stats["head_total"] += head_count
+                    stats["head_max"] = max(stats["head_max"], head_count)
                     stats["person_total"] += person_count
                     stats["person_max"] = max(stats["person_max"], person_count)
                     frame_writer.writerow({
                         **groups,
                         "smoothing": args.smoothing,
                         "median_window": args.median_window,
-                        "confirmed_count": len(confirmed_people),
+                        "confirmed_count": len(confirmed_heads),
                         "region": str(args.region),
                         "pose_status": pose_status,
                         "pose_ms": round(pose_ms, 3) if detect_faces else "",
                         "usable_faces": len(faces) if detect_faces else "",
                         "frame": source_frame_index,
                         "timestamp_seconds": round(source_time, 3),
-                        "detected_count": len(person_detections),
-                        "smoothed_count": person_count,
+                        "detected_count": len(head_detections),
+                        "smoothed_count": head_count,
+                        "detected_head_count": len(head_detections),
+                        "detected_person_count": len(class_person_detections),
+                        "head_count": head_count,
+                        "person_count": person_count,
+                        "confirmed_head_tracks": len(confirmed_heads),
+                        "confirmed_person_tracks": len(confirmed_class_people),
                         "inference_ms": round(inference_ms, 3),
                         "processing_fps": round(processing_fps, 3),
                         "width": width,
@@ -992,7 +991,7 @@ def main():
                         "imgsz": args.imgsz,
                         "preprocess": args.preprocess,
                         "roi_filter": person_detector.enable_roi_filter,
-                        "tiling": "auto" if not args.no_tiling else "off",
+                        "tiling": "enabled" if person_detector.enable_tiling else "off",
                         "window_fullscreen": str(fullscreen).lower(),
                     })
                     if args.headless:
@@ -1001,10 +1000,16 @@ def main():
                         continue
 
                     args.region.draw(frame)
+                    for person in (confirmed_class_people if args.smoothing == "tracked" else visible_class_people):
+                        x1, y1, x2, y2 = (int(value) for value in person["box"])
+                        color = (30, 185, 255) if person["detected"] else (20, 135, 190)
+                        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 1)
+                        draw_text(frame, f"PERSON {person['score']:.0%}",
+                                  (x1, min(height - 8, y2 + 18)), color, 0.42, 1)
                     for face_box, _ in args.region.select(faces, width, height):
                         left, top, right, bottom = map(int, face_box)
                         cv2.rectangle(frame, (left, top), (right, bottom), (255, 190, 60), 1)
-                    for person in (confirmed_people if args.smoothing == "tracked" else visible_people):
+                    for person in (confirmed_heads if args.smoothing == "tracked" else visible_heads):
                         x1, y1, x2, y2 = (int(value) for value in person["box"])
                         color = (
                             (0, 210, 100)
@@ -1024,18 +1029,24 @@ def main():
                         )
 
                     elapsed = now - started_clock
-                    average_count = stats["person_total"] / stats["frame_count"]
+                    average_head_count = stats["head_total"] / stats["frame_count"]
+                    average_person_count = stats["person_total"] / stats["frame_count"]
                     overlay = frame.copy()
                     cv2.rectangle(overlay, (12, 12), (530, 255), (20, 28, 40), -1)
                     cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
-                    noun = "dau nguoi"
-                    draw_text(frame, f"CLASSROOM | DEM {noun.upper()}", (24, 38), (90, 220, 255), 0.62, 2)
-                    draw_text(frame, f"So {noun}: {person_count}", (24, 68), scale=0.7, thickness=2)
-                    draw_text(frame, f"So trung binh: {average_count:.1f} | Cao nhat: {stats['person_max']}", (24, 96))
+                    draw_text(frame, "CLASSROOM | YOLO26n HEAD + PERSON", (24, 38), (90, 220, 255), 0.56, 2)
+                    draw_text(
+                        frame,
+                        f"Head: {head_count} | Person: {person_count}",
+                        (24, 68), scale=0.65, thickness=2,
+                    )
+                    draw_text(frame,
+                              f"Head TB/cao: {average_head_count:.1f}/{stats['head_max']} | Person TB/cao: {average_person_count:.1f}/{stats['person_max']}",
+                              (24, 96), scale=0.43)
                     draw_text(
                         frame,
                         (
-                            f"Phat hien truc tiep: {len(visible_people)} | "
+                            f"Track Head/Person: {len(visible_heads)}/{len(visible_class_people)} | "
                             f"Huong: {pose_status}"
                         ),
                         (24, 121),
@@ -1105,11 +1116,7 @@ def main():
                     path = choose_image_file()
                     if path:
                         try:
-                            image_frame, _ = load_image_for_count(
-                                path,
-                                body_detector_holder,
-                                head_detector_holder,
-                            )
+                            image_frame, _, _ = load_image_for_count(path, head_detector_holder)
                             image_name = Path(path).name
                             mode = "image"
                             show_image_at_original_size(image_frame)
@@ -1143,6 +1150,8 @@ def main():
                             )
                         tracker.reset()
                         count_filter.reset()
+                        person_class_tracker.reset()
+                        person_count_filter.reset()
                     else:
                         print("Không tìm thấy camera trong các chỉ số 0-5.")
                 if key in (ord("f"), ord("F")) and mode in ("camera", "video"):
@@ -1194,16 +1203,14 @@ def main():
                             )
                         tracker.reset()
                         count_filter.reset()
+                        person_class_tracker.reset()
+                        person_count_filter.reset()
                         print(f"Đã chuyển sang camera {camera_index}.")
                 elif key in (ord("i"), ord("I")):
                     path = choose_image_file()
                     if path:
                         try:
-                            image_frame, _ = load_image_for_count(
-                                path,
-                                body_detector_holder,
-                                head_detector_holder,
-                            )
+                            image_frame, _, _ = load_image_for_count(path, head_detector_holder)
                             image_name = Path(path).name
                             mode = "image"
                             show_image_at_original_size(image_frame)

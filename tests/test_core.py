@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from demo_lop_hoc import PersonDetector, TemporalCountFilter
+from demo_lop_hoc import PersonDetector, PersonTracker, TemporalCountFilter
 from evaluation.evaluate_counts import evaluate
 from evaluation.evaluate_scut_head import BoxMetrics
 
@@ -50,6 +50,19 @@ class TemporalCountTests(unittest.TestCase):
         self.assertEqual([filt.update(v) for v in (3, 1, 2)], [3, 2, 2])
         filt.reset()
         self.assertEqual(len(filt.counts), 0)
+
+    def test_head_and_person_trackers_keep_independent_ids_and_counts(self):
+        head_tracker = PersonTracker()
+        person_tracker = PersonTracker()
+        head_box = ((20, 20, 40, 40), .9)
+        person_box = ((10, 5, 55, 100), .8)
+        head_track = head_tracker.update([head_box], 1.0)[0]
+        person_track = person_tracker.update([person_box], 1.0)[0]
+        self.assertEqual((head_track["id"], person_track["id"]), (1, 1))
+        self.assertNotEqual(head_track["box"], person_track["box"])
+        head_tracker.update([], 1.1)
+        still_person = person_tracker.update([person_box], 1.1)
+        self.assertTrue(still_person[0]["detected"])
 
 
 class CountEvaluatorTests(unittest.TestCase):

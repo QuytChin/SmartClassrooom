@@ -14,11 +14,11 @@ from evaluation.evaluate_scut_head import BoxMetrics
 from demo_lop_hoc import PersonDetector
 
 
-def read_yolo_boxes(path, width, height):
+def read_yolo_boxes(path, width, height, class_id=0):
     boxes = []
     for line in path.read_text(encoding="utf-8").splitlines():
         values = [float(value) for value in line.split()]
-        if len(values) != 5 or int(values[0]) != 0:
+        if len(values) != 5 or int(values[0]) != class_id:
             continue
         _, center_x, center_y, box_width, box_height = values
         boxes.append((
@@ -39,7 +39,19 @@ def evaluate(data, split, model, confidence, imgsz, preprocess, limit, output):
         images = images[:limit]
     if not images:
         raise ValueError(f"No images under {image_dir}")
-    box_metrics = BoxMetrics()
+    class_ids_by_name = {"head": 0, "person": 1}
+    annotated_class_ids = set()
+    for image_path in images:
+        label_path = label_dir / f"{image_path.stem}.txt"
+        if label_path.is_file():
+            for line in label_path.read_text(encoding="utf-8").splitlines():
+                parts = line.split()
+                if len(parts) == 5:
+                    annotated_class_ids.add(int(float(parts[0])))
+    class_metrics = {
+        name: BoxMetrics() for name, class_id in class_ids_by_name.items()
+        if class_id in annotated_class_ids
+    }
     rows = []
     with PersonDetector(model, enable_roi_filter=False, enable_tiling=False) as detector:
         for index, image_path in enumerate(images, 1):
@@ -48,7 +60,9 @@ def evaluate(data, split, model, confidence, imgsz, preprocess, limit, output):
                 raise FileNotFoundError(f"Could not read {image_path}")
             height, width = frame.shape[:2]
             label_path = label_dir / f"{image_path.stem}.txt"
-            truth = read_yolo_boxes(label_path, width, height)
+            truth = {name: read_yolo_boxes(label_path, width, height, class_id)
+                     for name, class_id in class_ids_by_name.items()
+                     if name in class_metrics}
             started = time.perf_counter()
             predictions = detector.process(
                 cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
@@ -57,24 +71,45 @@ def evaluate(data, split, model, confidence, imgsz, preprocess, limit, output):
                 imgsz=imgsz,
             )
             inference_ms = (time.perf_counter() - started) * 1000
-            tp50 = box_metrics.add(truth, predictions)
-            count_pred = len(predictions)
-            rows.append({
+            predicted = {
+                "head": predictions,
+                "person": list(detector.last_people),
+            }
+            tp50 = {name: class_metrics[name].add(truth[name], predicted[name])
+                    for name in class_metrics}
+            count_pred = len(predicted["head"])
+            row = {
                 "image_id": image_path.stem,
-                "count_gt": len(truth),
-                "count_pred": count_pred,
-                "abs_error": abs(count_pred - len(truth)),
-                "tp50": tp50,
-                "fp50": count_pred - tp50,
-                "fn50": len(truth) - tp50,
+                "head_count_gt": len(truth["head"]),
+                "head_count_pred": count_pred,
+                "head_abs_error": abs(count_pred - len(truth["head"])),
+                "person_count_pred": len(predicted["person"]),
+                "head_tp50": tp50["head"],
+                "head_fp50": len(predicted["head"]) - tp50["head"],
+                "head_fn50": len(truth["head"]) - tp50["head"],
                 "inference_ms": round(inference_ms, 3),
-            })
+            }
+            if "person" in class_metrics:
+                row.update({
+                    "person_count_gt": len(truth["person"]),
+                    "person_abs_error": abs(len(predicted["person"]) - len(truth["person"])),
+                    "person_tp50": tp50["person"],
+                    "person_fp50": len(predicted["person"]) - tp50["person"],
+                    "person_fn50": len(truth["person"]) - tp50["person"],
+                })
+            else:
+                row.update({"person_count_gt": None, "person_abs_error": None,
+                            "person_tp50": None, "person_fp50": None, "person_fn50": None})
+            rows.append(row)
             if index % 25 == 0 or index == len(images):
                 print(f"Processed {index}/{len(images)} {split} images", flush=True)
-    errors = [row["abs_error"] for row in rows]
+    head_errors = [row["head_abs_error"] for row in rows]
+    person_errors = [row["person_abs_error"] for row in rows
+                     if row["person_abs_error"] is not None]
     timings = [row["inference_ms"] for row in rows]
     summary = {
-        **box_metrics.summary(),
+        "classes": {name: metrics.summary() for name, metrics in class_metrics.items()},
+        "unscored_classes": [name for name in class_ids_by_name if name not in class_metrics],
         "dataset": str(root.resolve()),
         "split": split,
         "images": len(rows),
@@ -84,12 +119,19 @@ def evaluate(data, split, model, confidence, imgsz, preprocess, limit, output):
         "preprocess": preprocess,
         "roi_filter": False,
         "tiling": False,
-        "mae": mean(errors),
-        "exact_count_percent": 100 * sum(error == 0 for error in errors) / len(errors),
+        "head_count_mae": mean(head_errors),
+        "head_exact_count_percent": 100 * sum(error == 0 for error in head_errors) / len(rows),
+        "person_count_mae": mean(person_errors) if person_errors else None,
+        "person_exact_count_percent": (100 * sum(error == 0 for error in person_errors) / len(person_errors)
+                                       if person_errors else None),
         "mean_inference_ms": mean(timings),
         "inference_fps": 1000 / mean(timings),
-        "count_gt_total": sum(row["count_gt"] for row in rows),
-        "count_pred_total": sum(row["count_pred"] for row in rows),
+        "head_count_gt_total": sum(row["head_count_gt"] for row in rows),
+        "head_count_pred_total": sum(row["head_count_pred"] for row in rows),
+        "person_count_gt_total": (sum(row["person_count_gt"] for row in rows
+                                       if row["person_count_gt"] is not None)
+                                  if person_errors else None),
+        "person_count_pred_total": sum(row["person_count_pred"] for row in rows),
     }
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)

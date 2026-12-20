@@ -1,6 +1,6 @@
 # Core demo dependencies; Python 3.12 tested.
 opencv-python>=4.10,<6
-ultralytics>=8.3,<9
+ultralytics>=8.4.211,<9
 huggingface-hub>=0.25,<1
 fastapi>=0.110,<1
 uvicorn>=0.27,<1

@@ -11,6 +11,7 @@ import numpy as np
 from demo_lop_hoc import PersonDetector, parse_args
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
 from training.prepare_openimages_head import convert_boxes, read_head_boxes
+from training.prepare_openimages_head_person import prepare_split
 from training.prepare_ucolaeo_head import parse_head_annotations, yolo_lines
 from training.prepare_scut_head_combined import copy_ucolaeo
 
@@ -76,6 +77,30 @@ class OpenImagesPreparationTests(unittest.TestCase):
     def test_normalized_openimages_box_conversion(self):
         self.assertEqual(convert_boxes([(0.1, 0.2, 0.3, 0.6)]), ["0 0.2000000 0.4000000 0.2000000 0.4000000"])
 
+    def test_joint_head_person_split_drops_images_missing_either_class(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            (source / "images/train").mkdir(parents=True)
+            (source / "images/train/both.jpg").write_bytes(b"x")
+            (source / "images/train/head-only.jpg").write_bytes(b"x")
+            annotations = root / "ann.csv"
+            fields = ["ImageID", "LabelName", "IsGroupOf", "XMin", "YMin", "XMax", "YMax"]
+            rows = [
+                ["both", "/m/04hgtk", "0", ".1", ".1", ".3", ".3"],
+                ["both", "/m/01g317", "0", ".1", ".1", ".8", ".9"],
+                ["head-only", "/m/04hgtk", "0", ".2", ".2", ".4", ".4"],
+            ]
+            with annotations.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(fields)
+                writer.writerows(rows)
+            summary = prepare_split(annotations, source, root / "out", "train")
+            labels = (root / "out/labels/train/both.txt").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(summary, {"images": 1, "head_boxes": 1, "person_boxes": 1})
+            self.assertEqual([line.split()[0] for line in labels], ["0", "1"])
+            self.assertFalse((root / "out/images/train/head-only.jpg").exists())
+
 
 class UcoLaeoPreparationTests(unittest.TestCase):
     def test_parses_one_based_frame_markers_and_empty_frames(self):
@@ -108,7 +133,10 @@ class UcoLaeoPreparationTests(unittest.TestCase):
 class DetectorCheckpointPathTests(unittest.TestCase):
     def test_cli_defaults_to_head_detector(self):
         with patch("sys.argv", ["demo_lop_hoc.py"]):
-            self.assertEqual(parse_args().model, "yolo26n-head-person.pt")
+            args = parse_args()
+            self.assertEqual(args.model, "yolo26n-head-person.pt")
+            self.assertEqual(args.confidence, 0.05)
+            self.assertEqual(args.imgsz, 960)
 
     def test_detector_accepts_an_existing_explicit_checkpoint_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -131,20 +159,37 @@ class DetectorCheckpointPathTests(unittest.TestCase):
             self.assertEqual(detector.class_ids, {"head": 0, "person": 1})
             self.assertFalse(detector.enable_roi_filter)
             self.assertFalse(detector.enable_tiling)
+            invalid = Path(directory) / "coco.pt"
+            invalid.write_bytes(b"test checkpoint placeholder")
+            with patch("demo_lop_hoc.YOLO") as yolo:
+                yolo.return_value.names = {0: "person", 1: "bicycle"}
+                with self.assertRaises(ValueError):
+                    PersonDetector(str(invalid))
 
     def test_frame_uses_one_predict_call_for_both_classes(self):
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "best.pt"
             checkpoint.write_bytes(b"test checkpoint placeholder")
+            def make_box(class_id, coords):
+                return SimpleNamespace(
+                    cls=SimpleNamespace(item=lambda: class_id),
+                    conf=SimpleNamespace(item=lambda: 0.8),
+                    xyxy=[SimpleNamespace(cpu=lambda: SimpleNamespace(
+                        numpy=lambda: np.asarray(coords, dtype=float)
+                    ))],
+                )
             with patch("demo_lop_hoc.YOLO") as yolo:
                 yolo.return_value.names = {0: "head", 1: "person"}
                 yolo.return_value.predict.return_value = [
-                    SimpleNamespace(boxes=[])
+                    SimpleNamespace(boxes=[
+                        make_box(0, (5, 5, 20, 20)),
+                        make_box(1, (2, 2, 30, 38)),
+                    ])
                 ]
                 detector = PersonDetector(str(checkpoint))
                 heads = detector.process(np.zeros((40, 60, 3), dtype=np.uint8))
-            self.assertEqual(heads, [])
-            self.assertEqual(detector.last_people, [])
+            self.assertEqual(heads, [((5, 5, 20, 20), 0.8)])
+            self.assertEqual(detector.last_people, [((2, 2, 30, 38), 0.8)])
             yolo.return_value.predict.assert_called_once()
 
 

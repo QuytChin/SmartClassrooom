@@ -1,4 +1,4 @@
-"""Fine-tune a head detector on the local SCUT Part A academic dataset."""
+"""Fine-tune the two-class YOLO26n Head/Person detector on aligned labels."""
 import argparse
 from pathlib import Path
 
@@ -8,14 +8,14 @@ from ultralytics import YOLO
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=Path(".codex-build/scut_head_yolo/dataset.yaml"))
+    parser.add_argument("--data", type=Path, default=Path(".codex-build/openimages_head_person_v1/dataset.yaml"))
     parser.add_argument("--model", type=Path, default=Path("models/yolo26n-head-person.pt"))
-    parser.add_argument("--epochs", type=int, default=80)
-    parser.add_argument("--imgsz", type=int, default=960)
-    parser.add_argument("--batch", type=int, default=2)
+    parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument("--imgsz", type=int, default=640)
+    parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=2026)
-    parser.add_argument("--name", default="yolo26n_head_person")
+    parser.add_argument("--name", default="yolo26n_head_person_openimages_v1")
     args = parser.parse_args()
     if not args.data.is_file() or not args.model.is_file():
         parser.error("Thiếu dataset YAML hoặc weights khởi tạo.")
@@ -31,10 +31,10 @@ def main():
         batch=args.batch,
         device="cpu",
         workers=args.workers,
-        patience=15,
+        patience=min(5, args.epochs),
         seed=args.seed,
         deterministic=True,
-        close_mosaic=10,
+        close_mosaic=min(3, max(1, args.epochs // 3)),
         cache=False,
         project=str(Path(".codex-build/training_runs").resolve()),
         name=args.name,

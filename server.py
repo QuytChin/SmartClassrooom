@@ -106,6 +106,7 @@ classroom_observation = {
     "camera_online": False,
     "fps": 0.0,
     "observed_count": 0,
+    "person_count": 0,
     "unknown_count": 0,
     "facing": 0,
     "distracted": 0,
@@ -243,6 +244,7 @@ class CameraObservationPayload(BaseModel):
     session_id: int
     fps: float = Field(default=0.0, ge=0.0, le=120.0)
     observed_count: int = Field(default=0, ge=0, le=1000)
+    person_count: int = Field(default=0, ge=0, le=1000)
     unknown_count: int = Field(default=0, ge=0, le=1000)
     facing: int = Field(default=0, ge=0, le=1000)
     distracted: int = Field(default=0, ge=0, le=1000)
@@ -740,6 +742,7 @@ def push_camera_observation(payload: CameraObservationPayload):
                 "camera_online": True,
                 "fps": round(payload.fps, 1),
                 "observed_count": payload.observed_count,
+                "person_count": payload.person_count,
                 "unknown_count": payload.unknown_count,
                 "facing": payload.facing,
                 "distracted": payload.distracted,

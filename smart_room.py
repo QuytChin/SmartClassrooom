@@ -49,6 +49,7 @@ from config import (
     WINDOW_NAME,
     YOLO_HEAD_CAMERA_MODEL_PATH,
     YOLO_HEAD_CONF_THRESHOLD,
+    YOLO_HEAD_IMAGE_SIZE,
     YOLO_HEAD_IMAGE_MODEL_PATH,
 )
 from database.attendance_db import AttendanceDB
@@ -206,30 +207,31 @@ def draw_buttons(
         right = x1 - gap
 
 
-def _detect_yolo_heads(
+def _detect_yolo_classes(
     yolo_model: Optional[YOLO],
     bgr_frame: np.ndarray,
     conf: float = YOLO_HEAD_CONF_THRESHOLD,
-) -> List[Tuple[int, int, int, int, float]]:
-    """Phát hiện toàn bộ đầu người bằng YOLO (đếm cả SV ngồi xa / cúi đầu / quay lưng)."""
+) -> Tuple[List[Tuple[int, int, int, int, float]], List[Tuple[int, int, int, int, float]]]:
+    """Return independent Head and Person boxes from one YOLO26n inference."""
     if yolo_model is None:
-        return []
+        return [], []
     h, w = bgr_frame.shape[:2]
     names = yolo_model.names
     if isinstance(names, list):
         names = dict(enumerate(names))
     head_ids = {int(k) for k, v in names.items() if str(v).strip().lower() == "head"}
     person_ids = {int(k) for k, v in names.items() if str(v).strip().lower() == "person"}
-    if len(head_ids) != 1 or len(person_ids) != 1:
+    if len(names) != 2 or len(head_ids) != 1 or len(person_ids) != 1:
         raise ValueError(f"SMART ROOM cần model YOLO26n có đúng lớp head và person: {names}")
     res = yolo_model.predict(
-        bgr_frame, imgsz=640, conf=conf, iou=0.65, max_det=700, verbose=False
+        bgr_frame, imgsz=YOLO_HEAD_IMAGE_SIZE, conf=conf, iou=0.65, max_det=700, verbose=False
     )[0]
     if res.boxes is None or len(res.boxes) == 0:
-        return []
-    heads = []
+        return [], []
+    heads, persons = [], []
     for box in res.boxes:
-        if int(box.cls.item()) not in head_ids:
+        class_id = int(box.cls.item())
+        if class_id not in head_ids | person_ids:
             continue
         score = float(box.conf.item())
         box = box.xyxy[0].cpu().numpy()
@@ -238,7 +240,18 @@ def _detect_yolo_heads(
         x2 = min(w - 1, int(round(float(box[2]))))
         y2 = min(h - 1, int(round(float(box[3]))))
         if x2 - x1 >= 14 and y2 - y1 >= 14:
-            heads.append((x1, y1, x2, y2, float(score)))
+            target = heads if class_id in head_ids else persons
+            target.append((x1, y1, x2, y2, float(score)))
+    return heads, persons
+
+
+def _detect_yolo_heads(
+    yolo_model: Optional[YOLO],
+    bgr_frame: np.ndarray,
+    conf: float = YOLO_HEAD_CONF_THRESHOLD,
+) -> List[Tuple[int, int, int, int, float]]:
+    """Compatibility helper for static image paths that only fuse head boxes."""
+    heads, _ = _detect_yolo_classes(yolo_model, bgr_frame, conf)
     return heads
 
 
@@ -277,11 +290,11 @@ def scan_static_image(
     image_pose_estimator: HeadPoseEstimator,
     gallery: Dict[str, dict],
     yolo_head_model: Optional[YOLO] = None,
-) -> Tuple[np.ndarray, int, int]:
-    """Quét ảnh tĩnh toàn lớp: đếm tổng đầu (YOLO + YuNet) + nhận diện mặt + hướng đầu."""
+) -> Tuple[np.ndarray, int, int, int]:
+    """Quét ảnh tĩnh, giữ Head count và Person count độc lập."""
     enhanced, _ = preprocessor.enhance_illumination(bgr_image)
     face_dets = face_engine.detect_faces(enhanced)
-    yolo_heads = _detect_yolo_heads(yolo_head_model, bgr_image, conf=0.18)
+    yolo_heads, yolo_people = _detect_yolo_classes(yolo_head_model, bgr_image)
     detections = _fuse_faces_and_heads(face_dets, yolo_heads)
     rgb = cv2.cvtColor(enhanced, cv2.COLOR_BGR2RGB)
     pose_faces = image_pose_estimator.process(rgb)
@@ -340,7 +353,11 @@ def scan_static_image(
         0.52,
     )
     draw_text(canvas, "Bam nut CAMERA de quay lai che do truc tiep", (24, 126), (190, 210, 230), 0.47)
-    return canvas, len(detections), recognized_count
+    for x1, y1, x2, y2, score in yolo_people:
+        cv2.rectangle(canvas, (x1, y1), (x2, y2), (30, 185, 255), 1)
+        draw_text(canvas, f"PERSON {score:.0%}", (x1, min(canvas.shape[0] - 8, y2 + 18)), (30, 185, 255), 0.42, 1)
+    draw_text(canvas, f"HEAD: {len(detections)} | PERSON: {len(yolo_people)}", (24, 148), (235, 245, 255), 0.54, 1)
+    return canvas, len(detections), recognized_count, len(yolo_people)
 
 
 def main() -> None:
@@ -365,6 +382,8 @@ def main() -> None:
     preprocessor = ImagePreprocessor()
     tracker = PersonTracker()
     count_filter = TemporalCountFilter()
+    body_tracker = PersonTracker()
+    body_count_filter = TemporalCountFilter()
     attention_monitor = AttentionMonitor()
     liveness_tracker = ClassroomLivenessTracker()
 
@@ -376,6 +395,7 @@ def main() -> None:
     yolo_cam_head: Optional[YOLO] = None
     yolo_img_head: Optional[YOLO] = None
     cached_yolo_heads: List[Tuple[int, int, int, int, float]] = []
+    cached_yolo_people: List[Tuple[int, int, int, int, float]] = []
 
     # Trạng thái UI & điều khiển
     mode = "camera"
@@ -458,6 +478,8 @@ def main() -> None:
                 session_class_name = current_session["class_name"]
                 tracker.reset()
                 count_filter.reset()
+                body_tracker.reset()
+                body_count_filter.reset()
                 attention_monitor.reset()
                 latest_pose_faces = []
                 stats = {"frame_count": 0, "person_total": 0, "person_max": 0}
@@ -497,14 +519,18 @@ def main() -> None:
                     if preprocessor.validate_roi_ch5(enhanced_bgr, det["box"])
                 ]
                 if yolo_cam_head is not None and now - last_head_detection_t >= CAMERA_HEAD_INTERVAL_SECONDS:
-                    cached_yolo_heads = _detect_yolo_heads(yolo_cam_head, scan_frame)
+                    cached_yolo_heads, cached_yolo_people = _detect_yolo_classes(yolo_cam_head, scan_frame)
                     last_head_detection_t = now
                 detections = _fuse_faces_and_heads(face_detections, cached_yolo_heads)
 
                 # 3. Tracking đa khuôn mặt (giữ grace window chống nhấp nháy)
                 tracked = tracker.update(detections, now)
                 active_tracks = [t for t in tracked if t["confirmed"]]
-                person_count = count_filter.update(len(active_tracks))
+                head_count = count_filter.update(len(active_tracks))
+                person_dets = [{"box": d[:4], "score": d[4]} for d in cached_yolo_people]
+                body_tracks = body_tracker.update(person_dets, now)
+                active_body_tracks = [t for t in body_tracks if t["confirmed"]]
+                person_count = body_count_filter.update(len(active_body_tracks))
 
                 stats["frame_count"] += 1
                 stats["person_total"] += person_count
@@ -724,7 +750,8 @@ def main() -> None:
                         {
                             "session_id": session_id,
                             "fps": fps_smooth,
-                            "observed_count": person_count,
+                            "observed_count": head_count,
+                            "person_count": person_count,
                             "unknown_count": unknown_cnt,
                             "facing": att_summary["facing"],
                             "distracted": att_summary["distracted"],
@@ -749,7 +776,7 @@ def main() -> None:
                 )
                 draw_text(
                     frame,
-                    f"Si so: {person_count} | Diem danh: {len(checked_in_students)}/{len(gallery)} SV",
+                    f"Dau: {head_count} | Nguoi: {person_count} | Diem danh: {len(checked_in_students)}/{len(gallery)} SV",
                     (24, 68),
                     (120, 240, 170),
                     0.58,
@@ -896,6 +923,8 @@ def main() -> None:
                     mode = "camera"
                     tracker.reset()
                     count_filter.reset()
+                    body_tracker.reset()
+                    body_count_filter.reset()
                     attention_monitor.reset()
                     liveness_tracker.reset()
                     latest_pose_faces = []
@@ -921,11 +950,11 @@ def main() -> None:
                     except cv2.error:
                         pass
             elif action == "capture_scan" and mode == "camera" and scan_frame is not None:
-                image_frame, total_f, rec_f = scan_static_image(
+                image_frame, total_f, rec_f, people_f = scan_static_image(
                     scan_frame, preprocessor, face_engine, image_pose, gallery, yolo_img_head
                 )
                 mode = "image"
-                set_banner(f"Da chup & quet: {total_f} sinh vien ({rec_f} nhan dien ten).", 5.0)
+                set_banner(f"Da chup & quet: {total_f} dau, {people_f} nguoi; nhan dien {rec_f} ten.", 5.0)
             elif action == "open_image":
                 img_path = choose_image_file()
                 if img_path:
@@ -933,11 +962,11 @@ def main() -> None:
                     if loaded is None:
                         set_banner(f"Khong doc duoc anh: {Path(img_path).name}", 5.0)
                     else:
-                        image_frame, total_f, rec_f = scan_static_image(
+                        image_frame, total_f, rec_f, people_f = scan_static_image(
                             loaded, preprocessor, face_engine, image_pose, gallery, yolo_img_head
                         )
                         mode = "image"
-                        set_banner(f"Da quet {Path(img_path).name}: {total_f} SV ({rec_f} nhan dien).", 5.0)
+                        set_banner(f"Da quet {Path(img_path).name}: {total_f} dau, {people_f} nguoi; {rec_f} nhan dien.", 5.0)
             elif action == "camera":
                 if camera is None:
                     camera, camera_index = find_next_camera(-1)
@@ -945,6 +974,8 @@ def main() -> None:
                     mode = "camera"
                     tracker.reset()
                     count_filter.reset()
+                    body_tracker.reset()
+                    body_count_filter.reset()
                     attention_monitor.reset()
                     latest_pose_faces = []
                 else:

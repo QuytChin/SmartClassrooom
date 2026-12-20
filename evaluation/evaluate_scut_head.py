@@ -79,9 +79,9 @@ class BoxMetrics:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", default="data/SCUT_HEAD_Part_A")
-    parser.add_argument("--model", default="v8s-head.pt")
-    parser.add_argument("--confidence", type=float, default=0.10)
-    parser.add_argument("--imgsz", type=int, default=640)
+    parser.add_argument("--model", default="yolo26n-head-person.pt")
+    parser.add_argument("--confidence", type=float, default=0.05)
+    parser.add_argument("--imgsz", type=int, default=960)
     parser.add_argument("--split", choices=("train", "val", "test"), default="test")
     parser.add_argument("--preprocess", choices=("original", "gaussian3", "gaussian5", "gamma", "clahe", "adaptive"), default="original")
     parser.add_argument("--limit", type=int, default=0, help="0 evaluates the entire official test split")
@@ -141,8 +141,8 @@ def main():
                 "confidence": args.confidence,
                 "imgsz": args.imgsz,
                 "model": args.model,
-                "roi_filter": not args.no_roi_filter,
-                "tiling": "auto" if not args.no_tiling else "off",
+                "roi_filter": detector.enable_roi_filter,
+                "tiling": "enabled" if detector.enable_tiling else "off",
             })
             if idx % 25 == 0 or idx == len(split):
                 print(f"Processed {idx}/{len(split)} {args.split} images", flush=True)
@@ -157,8 +157,8 @@ def main():
         "confidence": args.confidence,
         "imgsz": args.imgsz,
         "preprocess": args.preprocess,
-        "roi_filter": not args.no_roi_filter,
-        "tiling": "auto" if not args.no_tiling else "off",
+        "roi_filter": detector.enable_roi_filter,
+        "tiling": "enabled" if detector.enable_tiling else "off",
         "mae": mean(errors),
         "exact_count_percent": 100 * sum(error == 0 for error in errors) / len(errors),
         "mean_inference_ms": mean(latency),
