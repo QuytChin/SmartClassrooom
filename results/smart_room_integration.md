@@ -24,6 +24,8 @@ YOLO26s from official Ultralytics v8.4.0 assets is downloaded to `models/yolo26s
 
 The mixed v4 dataset is ready: 14,777 train images/107,849 boxes and 4,328 validation images/30,754 boxes. This includes 10,000/2,500 CC BY 2.0 Open Images samples and UCO-LAEO stride-5 frames; test splits are excluded. The prior SCUT A-only YOLO11 run stopped after 12 epochs with best validation mAP50 0.930. The full-data YOLO11n comparison has now started on CPU (640 px, batch 4, 10 epochs); YOLO26s will use the same YAML and settings. After both finish, compare validation and then run selected configurations on held-out SCUT A/B, Hollywood movie groups and UCO-LAEO test clips. Record count error (MAE/exact), box precision/recall/AP and latency. Keep the existing default unless the head-specific held-out comparison improves.
 
+SCUT Part B's official test split is prepared locally as 500 images/9,446 boxes and remains outside v4. A one-image evaluator smoke check confirmed the Part B path/label format; its one-image metrics are not reported as a benchmark.
+
 Video pipeline smoke check: extracted one official UCO-LAEO `Got01.mp4` clip to ignored local storage and ran 100 frames through the current 11n head detector (`imgsz=640`, confidence 0.10). The session CSV reports 0.14 minutes, mean predicted count 4.41 and maximum 5. This clip run has no aligned per-frame metric attached and is only an inference-path check, not an accuracy result.
 
 No public face collection or identity training was performed. Identity comes from local enrollment only.

@@ -26,8 +26,8 @@ Lệnh train head detector có thể đổi initial weights bằng `--model` và
 
 ```powershell
 python training/prepare_scut_head_combined.py --openimages .codex-build/openimages_head_v1 --ucolaeo .codex-build/ucolaeo_head_v2 --ucolaeo-frame-stride 5 --output .codex-build/scut_head_combined_v4
-python training/train_head_detector.py --model models/yolo26s.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo26s_heads_combined
-python training/train_head_detector.py --model models/11n-head.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo11n_heads_combined
+python training/train_head_detector.py --model models/yolo26s.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo26s_heads_v4_640_e10
+python training/train_head_detector.py --model models/11n-head.pt --data .codex-build/scut_head_combined_v4/dataset.yaml --imgsz 640 --batch 4 --workers 4 --epochs 10 --name yolo11n_heads_v4_640_e10
 ```
 
 After a candidate is selected using validation only, evaluate the held-out Hollywood movie groups with:
@@ -36,7 +36,14 @@ After a candidate is selected using validation only, evaluate the held-out Holly
 python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/hollywood_heads_v1 --split test --model 11n-head.pt --confidence 0.10 --imgsz 960 --output outputs/hollywood_11n_test.csv
 ```
 
-For a trained candidate, pass its checkpoint path (for example `runs/detect/.codex-build/training_runs/yolo26s_heads_combined/weights/best.pt`) to `--model`. Do not use the Hollywood test split for confidence or preprocessing selection.
+For a trained candidate, pass its checkpoint path (for example `.codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt`) to `--model`. Do not use the Hollywood test split for confidence or preprocessing selection.
+
+SCUT Part B's official held-out test split can be prepared separately and evaluated with:
+
+```powershell
+python training/prepare_scut_part_b_test.py
+python evaluation/evaluate_yolo_head_dataset.py --data .codex-build/scut_part_b_test_v1 --split test --model .codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt --confidence 0.10 --imgsz 640 --output outputs/scut_b_yolo26s_test.csv
+```
 
 Chọn camera trong cửa sổ; `C` thử camera kế tiếp, `I`/nút NAP ANH chọn ảnh tĩnh, `Q` hoặc `Esc` kết thúc. `--confidence`, `--imgsz`, `--model`, `--output` và `--frame-log` cho phép đặt ngưỡng, kích thước inference, weights và nơi xuất CSV. Mặc định ghi thống kê phiên và log từng frame vào `outputs/`. `--max-frames N` tự dừng sau N frame nguồn, hữu ích cho smoke test webcam có giới hạn; `--headless` không mở cửa sổ và phù hợp với video file.
 

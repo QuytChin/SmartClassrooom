@@ -16,6 +16,7 @@
 - Archive split counts: 1,443 train, 462 validation and 500 test. XML counts: 26,272 train, 8,212 validation and 9,446 test boxes. The 36 train, 17 validation and 9 test XML files with width/height recorded as zero use dimensions read from the corresponding JPEG. Part B is included as additional train/validation data only; its test split remains excluded from fine-tuning.
 - The archive contains 43,930 annotated objects, matching the part-specific count in the release text. The repository overview also has a 43,940 figure, a 10-box discrepancy. Use counts recomputed from the downloaded official split files and XML in experiment records.
 - Part B images were crawled from the Internet. The author release permits academic research only. Do not republish the images or redistribute a derivative checkpoint until that scope is clarified.
+- For a held-out benchmark, `training/prepare_scut_part_b_test.py` extracts only the official 500-image test partition to ignored `.codex-build/scut_part_b_test_v1`; it contains 9,446 boxes. This test split is not part of the combined training YAML.
 
 ## Combined training split
 
