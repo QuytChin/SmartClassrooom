@@ -142,7 +142,7 @@ def copy_ucolaeo(source_root: Path, output: Path, frame_stride: int = 5):
             frame_index = int(src.stem.rsplit("_", 1)[1])
             if frame_index % frame_stride:
                 continue
-            out_stem = f"U_{src.stem}"
+            out_stem = src.stem
             shutil.copyfile(src, image_dst / f"{out_stem}.jpg")
             text = (label_src / f"{src.stem}.txt").read_text(encoding="utf-8")
             (label_dst / f"{out_stem}.txt").write_text(text, encoding="utf-8")

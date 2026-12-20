@@ -24,6 +24,8 @@ YOLO26s from official Ultralytics v8.4.0 assets is downloaded to `models/yolo26s
 
 Training is running on CPU. YOLO11n SCUT Part A fine-tuning has completed six epochs; validation mAP50 snapshots were 0.883, 0.899, 0.909, 0.916, 0.924 and 0.922. This is an intermediate run, not a final result. After Open Images finishes, the same mixed train/validation dataset and settings will be used to fine-tune YOLO11n and YOLO26s at 640 px. Compare both on validation, then evaluate selected configurations on held-out SCUT A/B, Hollywood movie groups and UCO-LAEO test clips. Record count error (MAE/exact), box precision/recall/AP and latency. Keep the existing default unless the head-specific held-out comparison improves.
 
+Video pipeline smoke check: extracted one official UCO-LAEO `Got01.mp4` clip to ignored local storage and ran 100 frames through the current 11n head detector (`imgsz=640`, confidence 0.10). The session CSV reports 0.14 minutes, mean predicted count 4.41 and maximum 5. This clip run has no aligned per-frame metric attached and is only an inference-path check, not an accuracy result.
+
 No public face collection or identity training was performed. Identity comes from local enrollment only.
 
 ## Run configuration
