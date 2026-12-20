@@ -20,10 +20,11 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
     truth_rows = read_csv(ground_truth_path)
     prediction_rows = read_csv(prediction_path)
     for rows in (truth_rows, prediction_rows):
-        if len({int(row["frame"]) for row in rows}) != len(rows):
-            raise ValueError("Frame trùng trong cùng một file.")
         if any(r.get("annotation_status") == "incomplete" for r in rows):
             raise ValueError("Ground truth chưa gán nhãn hết video.")
+        rows[:] = [row for row in rows if row.get("frame", "").strip()]
+        if len({int(row["frame"]) for row in rows}) != len(rows):
+            raise ValueError("Frame trùng trong cùng một file.")
         for key in ("session_id", "split", "source", "preprocess", "region", "target"):
             if len({r.get(key) for r in rows}) > 1:
                 raise ValueError(f"Không trộn nhiều {key} trong cùng một file.")

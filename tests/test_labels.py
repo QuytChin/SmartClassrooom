@@ -7,6 +7,18 @@ from evaluation.region import Region
 
 
 class LabelTests(unittest.TestCase):
+    def test_session_marker_is_ignored_only_when_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            truth = Path(tmp) / "gt.csv"
+            pred = Path(tmp) / "pred.csv"
+            header = "frame,count_gt,annotation_status\n"
+            truth.write_text(header + "1,0,complete\n,,complete\n")
+            pred.write_text("frame,detected_count\n1,0\n")
+            self.assertEqual(evaluate(truth, pred)["frames_evaluated"], 1)
+            truth.write_text(header + "1,0,complete\n,,incomplete\n")
+            with self.assertRaises(ValueError):
+                evaluate(truth, pred)
+
     def test_annotation_status_and_reversed_range(self):
         from argparse import Namespace
         from evaluation.label_video import label

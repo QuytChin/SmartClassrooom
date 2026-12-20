@@ -28,7 +28,9 @@ session_id,timestamp_seconds,frame,count_gt,ambiguous,lighting,occlusion,distanc
 1,12.0,361,18,false,binh_thuong,it,4
 ```
 
-`session_id` là mã số ngẫu nhiên cho phiên. Ví dụ dùng 30 FPS, frame 1 ở mốc 0 giây. Công cụ [label_video.py](../evaluation/label_video.py) ghi khoảng cách thực tế theo mét nếu có, kèm split, tư thế và hai biên số đếm. Giữ video gốc cục bộ. Dùng cùng mã và split cho các clip thuộc cùng phiên, mỗi clip một file nhãn riêng.
+`session_id` là mã số ngẫu nhiên cho phiên. Ví dụ dùng 30 FPS, frame 361 ở mốc 12 giây. Công cụ [label_video.py](../evaluation/label_video.py) ghi khoảng cách thực tế theo mét nếu có, kèm split, target, tư thế và hai biên số đếm. Dùng cùng mã và split cho các clip thuộc cùng phiên, mỗi clip một file nhãn riêng.
+
+Khi hết video, CSV có một dòng cuối với frame rỗng và `annotation_status=complete`. Nếu nhấn Esc hoặc đóng cửa sổ, dòng cuối ghi `incomplete`. Evaluator bỏ qua marker `complete` và từ chối cả clip có marker `incomplete`, kể cả khi đã gán được nhiều frame. Marker không phải frame label.
 
 ## Hướng đầu/thân
 
@@ -42,4 +44,4 @@ Không dùng “không thấy mặt” làm bằng chứng cho `huong_khac`. Hư
 
 ## Manifest tối thiểu
 
-Manifest chỉ lưu mã phiên, thời gian frame, nhãn tổng hợp và điều kiện. Không lưu tên, mã SV, face embedding, liên kết track qua phiên hoặc ảnh trong Git. Để so kết quả đếm, mọi model phải nhận đúng cùng frame và ROI; để so model hướng, các hàng `unknown` vẫn được báo riêng thay vì xóa khỏi thống kê.
+Manifest chỉ lưu mã phiên, thời gian frame, nhãn tổng hợp và điều kiện. Không lưu tên, mã SV, face embedding, liên kết track qua phiên hoặc ảnh trong Git. Để so kết quả đếm, mọi model phải nhận đúng cùng frame, target và ROI; để so model hướng, các hàng `unknown` vẫn được báo riêng thay vì xóa khỏi thống kê.
