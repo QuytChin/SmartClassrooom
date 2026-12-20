@@ -6,7 +6,7 @@ Demo cục bộ để đếm vùng đầu trong luồng webcam/video bằng YOLO
 
 - Windows 11, Python 3.12 (môi trường hiện tại).
 - Cài dependency trong môi trường ảo: `python -m venv .venv`, sau đó kích hoạt môi trường và chạy `python -m pip install -r requirements_demo.txt`.
-- CLI ưu tiên checkpoint YOLO26s head đã fine-tune tại `.codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt` sau khi có file. Trước lúc đó, mặc định dùng `models/yolo26s.pt` để preview lớp person của COCO; đây là đếm người toàn thân, chưa phải đếm đầu. Nguồn và SHA-256 ở [docs/model_sources.md](docs/model_sources.md).
+- CLI mặc định dùng `models/11n-head.pt`, detector đầu người đã benchmark trên SCUT-HEAD. YOLO26s COCO đã được thử làm preview person nhưng chưa được fine-tune thành head detector; hiện không dùng làm model mặc định.
 
 ## Chạy
 
@@ -21,7 +21,7 @@ python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess original --
 python demo_lop_hoc.py --source .\sample.mp4 --headless --preprocess clahe --frame-log outputs/clahe.csv
 ```
 
-Lệnh train head detector có thể đổi initial weights bằng `--model` và dataset bằng `--data`. Fine-tune YOLO26s trên bộ dữ liệu gộp đang chạy trên CPU:
+Lệnh train head detector có thể đổi initial weights bằng `--model` và dataset bằng `--data`. YOLO26s được giữ làm ứng viên nghiên cứu nhưng lượt train CPU đã tạm dừng trước khi hoàn thành epoch đầu; chưa có checkpoint hay kết quả validation.
 
 ```powershell
 python training/prepare_scut_head_combined.py --openimages .codex-build/openimages_head_v1 --ucolaeo .codex-build/ucolaeo_head_v2 --ucolaeo-frame-stride 5 --output .codex-build/scut_head_combined_v4

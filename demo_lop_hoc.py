@@ -59,7 +59,7 @@ class PersonDetector:
 
     def __init__(
         self,
-        model_name="yolo26s.pt",
+        model_name="11n-head.pt",
         enable_roi_filter=True,
         enable_tiling=True,
     ):
@@ -722,9 +722,10 @@ def save_session(stats, started_at, duration_seconds, output_path=None):
 def parse_args():
     parser = argparse.ArgumentParser(description="Đếm vùng đầu trong webcam hoặc video cục bộ.")
     parser.add_argument("--source", default="camera", help="camera, chỉ số camera, hoặc đường dẫn video")
-    local_finetuned = Path(".codex-build/training_runs/yolo26s_heads_v4_640_e10/weights/best.pt")
-    default_model = str(local_finetuned) if local_finetuned.is_file() else "yolo26s.pt"
-    parser.add_argument("--model", default=default_model, help="Head checkpoint hoặc YOLO person checkpoint")
+    parser.add_argument(
+        "--model", default="11n-head.pt",
+        help="Checkpoint detector đầu (mặc định: 11n-head.pt)",
+    )
     parser.add_argument("--confidence", type=float, default=HEAD_SCORE_THRESHOLD)
     parser.add_argument(
         "--imgsz",

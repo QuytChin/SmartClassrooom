@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from demo_lop_hoc import PersonDetector
+from demo_lop_hoc import PersonDetector, parse_args
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
 from training.prepare_openimages_head import convert_boxes, read_head_boxes
 from training.prepare_ucolaeo_head import parse_head_annotations, yolo_lines
@@ -104,6 +104,10 @@ class UcoLaeoPreparationTests(unittest.TestCase):
 
 
 class DetectorCheckpointPathTests(unittest.TestCase):
+    def test_cli_defaults_to_head_detector(self):
+        with patch("sys.argv", ["demo_lop_hoc.py"]):
+            self.assertEqual(parse_args().model, "11n-head.pt")
+
     def test_detector_accepts_an_existing_explicit_checkpoint_path(self):
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "best.pt"
