@@ -66,8 +66,9 @@ class PersonDetector:
         self.enable_roi_filter = enable_roi_filter
         self.enable_tiling = enable_tiling
         model_arg = Path(model_name).expanduser()
-        if model_arg.suffix.lower() != ".pt":
-            raise ValueError("--model cần trỏ tới file .pt")
+        is_openvino_dir = model_arg.is_dir() and any(model_arg.glob("*.xml"))
+        if model_arg.suffix.lower() != ".pt" and not is_openvino_dir:
+            raise ValueError("--model cần trỏ tới file .pt hoặc thư mục OpenVINO có file .xml")
         default_model_dir = Path(__file__).resolve().parent / "models"
         is_basename = model_arg.name == str(model_name)
         if is_basename:
@@ -75,7 +76,9 @@ class PersonDetector:
             model_path.parent.mkdir(parents=True, exist_ok=True)
         else:
             model_path = model_arg.resolve()
-        if not model_path.is_file():
+        if is_openvino_dir:
+            model_path = model_arg.resolve()
+        elif not model_path.is_file():
             if not is_basename:
                 raise FileNotFoundError(f"Weights không tồn tại: {model_path}")
             print(f"Dang tai weights {model_name} tu Hugging Face...")

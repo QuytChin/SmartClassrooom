@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from demo_lop_hoc import PersonDetector, PersonTracker, TemporalCountFilter
-from evaluation.evaluate_counts import evaluate
+from evaluation.evaluate_counts import counting_accuracy_percent, evaluate
 from evaluation.evaluate_scut_head import BoxMetrics
 
 
@@ -84,6 +84,12 @@ class TemporalCountTests(unittest.TestCase):
 
 
 class CountEvaluatorTests(unittest.TestCase):
+    def test_counting_accuracy_uses_relative_error_definition(self):
+        self.assertEqual(counting_accuracy_percent([3, 1], [2, 1]), 75.0)
+        self.assertIsNone(counting_accuracy_percent([], []))
+        with self.assertRaises(ValueError):
+            counting_accuracy_percent([1], [])
+
     def test_submillisecond_timestamp_difference_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -121,6 +127,7 @@ class CountEvaluatorTests(unittest.TestCase):
             self.assertEqual(result["frames_evaluated"], 2)
             self.assertEqual(result["mae"], 0.5)
             self.assertEqual(result["exact_count_percent"], 50.0)
+            self.assertEqual(result["counting_accuracy_percent"], 75.0)
             self.assertEqual(result["mean_inference_ms"], 15.0)
             self.assertEqual(result["mean_processing_fps"], 10.0)
             self.assertEqual(result["unmatched_ground_truth_frames"], 1)

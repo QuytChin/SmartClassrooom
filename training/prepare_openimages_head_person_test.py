@@ -10,12 +10,16 @@ import csv
 import hashlib
 import json
 import random
+import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
 import cv2
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from training.prepare_openimages_head_person import _yolo_line
 
 CLASS_IDS = {"/m/04hgtk": 0, "/m/01g317": 1}
 LICENSE_CC_BY_2 = "https://creativecommons.org/licenses/by/2.0/"
@@ -151,9 +155,7 @@ def select_and_download(annotation_csv, metadata_csv, output, per_count=50, seed
             for class_id in (0, 1):
                 for box, source_row in per_class[class_id]:
                     x1, y1, x2, y2 = box
-                    label_lines.append(
-                        f"{class_id} {(x1+x2)/2:.7f} {(y1+y2)/2:.7f} {x2-x1:.7f} {y2-y1:.7f}"
-                    )
+                    label_lines.append(_yolo_line(class_id, box))
                     for field in ("IsOccluded", "IsTruncated", "IsInside"):
                         box_attrs[f"class_{class_id}_{field.lower()}_{source_row.get(field, '-1')}"] += 1
             label_path = label_dir / f"{image_id}.txt"

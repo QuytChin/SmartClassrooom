@@ -32,7 +32,35 @@ def _yolo_line(class_id, box):
     x1, y1, x2, y2 = box
     if not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1):
         return None
-    return f"{class_id} {(x1+x2)/2:.7f} {(y1+y2)/2:.7f} {x2-x1:.7f} {y2-y1:.7f}"
+    center_x, center_y = round((x1 + x2) / 2, 8), round((y1 + y2) / 2, 8)
+    width, height = round(x2 - x1, 8), round(y2 - y1, 8)
+    # Decimal rounding can put an edge ~1e-8 beyond an image boundary. Nudge
+    # only edge-touching boxes inward so every emitted YOLO box remains valid.
+    width = min(width, max(0.0, 2 * center_x - 2e-8),
+                max(0.0, 2 * (1 - center_x) - 2e-8))
+    height = min(height, max(0.0, 2 * center_y - 2e-8),
+                 max(0.0, 2 * (1 - center_y) - 2e-8))
+    return f"{class_id} {center_x:.8f} {center_y:.8f} {width:.8f} {height:.8f}"
+
+
+def _sanitize_yolo_line(line):
+    """Repair tiny edge excursions caused by older decimal rounding."""
+    parts = line.split()
+    if len(parts) != 5:
+        raise ValueError(f"Expected one YOLO box line, got: {line!r}")
+    class_id = int(parts[0])
+    center_x, center_y, width, height = map(float, parts[1:])
+    if (class_id not in (0, 1) or not all(0 <= value <= 1
+                                         for value in (center_x, center_y))
+            or width <= 0 or height <= 0):
+        raise ValueError(f"Invalid YOLO box line: {line!r}")
+    width = min(width, max(0.0, 2 * center_x - 2e-8),
+                max(0.0, 2 * (1 - center_x) - 2e-8))
+    height = min(height, max(0.0, 2 * center_y - 2e-8),
+                 max(0.0, 2 * (1 - center_y) - 2e-8))
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Box collapsed while repairing boundary: {line!r}")
+    return f"{class_id} {center_x:.8f} {center_y:.8f} {width:.8f} {height:.8f}"
 
 
 def _selected_images(root, split):
@@ -66,7 +94,7 @@ def prepare_split(annotation_csv, source_root, output, split, allowed_image_ids=
         image_paths = {iid: path for iid, path in image_paths.items() if iid in allowed_image_ids}
     boxes = defaultdict(lambda: {0: [], 1: []})
     excluded = Counter()
-    attrs = Counter()
+    box_attrs = defaultdict(Counter)
     invalid_ids = set()
     group_or_depiction_ids = set()
     duplicate_boxes = 0
@@ -81,8 +109,6 @@ def prepare_split(annotation_csv, source_root, output, split, allowed_image_ids=
                 group_or_depiction_ids.add(image_id)
                 excluded["target_group_or_depiction_rows"] += 1
                 continue
-            attrs[f"class_{class_id}_occluded_{row.get('IsOccluded', '-1')}"] += 1
-            attrs[f"class_{class_id}_truncated_{row.get('IsTruncated', '-1')}"] += 1
             try:
                 box = tuple(float(row[key]) for key in ("XMin", "YMin", "XMax", "YMax"))
             except (KeyError, TypeError, ValueError):
@@ -98,12 +124,15 @@ def prepare_split(annotation_csv, source_root, output, split, allowed_image_ids=
                 duplicate_boxes += 1
             else:
                 boxes[image_id][class_id].append(line)
+                box_attrs[image_id][f"class_{class_id}_occluded_{row.get('IsOccluded', '-1')}"] += 1
+                box_attrs[image_id][f"class_{class_id}_truncated_{row.get('IsTruncated', '-1')}"] += 1
 
     image_dir = Path(output) / "images" / split
     label_dir = Path(output) / "labels" / split
     image_dir.mkdir(parents=True, exist_ok=True)
     label_dir.mkdir(parents=True, exist_ok=True)
     counts = Counter()
+    retained_attrs = Counter()
     for image_id, source in sorted(image_paths.items()):
         if image_id in group_or_depiction_ids:
             counts["excluded_group_or_depiction_images"] += 1
@@ -126,14 +155,19 @@ def prepare_split(annotation_csv, source_root, output, split, allowed_image_ids=
         counts["images"] += 1
         counts["head_boxes"] += len(head)
         counts["person_boxes"] += len(person)
+        retained_attrs.update(box_attrs[image_id])
 
     counts["candidate_images"] = len(image_paths)
     counts["duplicate_boxes_removed"] = duplicate_boxes
     counts["excluded_target_group_or_depiction_rows"] = excluded["target_group_or_depiction_rows"]
     counts["excluded_invalid_box_rows"] = excluded["invalid_box_rows"] + excluded["malformed_box_rows"]
-    counts["occluded_boxes_retained"] = sum(v for k, v in attrs.items() if k.endswith("occluded_1"))
-    counts["truncated_boxes_retained"] = sum(v for k, v in attrs.items() if k.endswith("truncated_1"))
-    counts["attribute_rows"] = dict(sorted(attrs.items()))
+    counts["occluded_boxes_retained"] = sum(
+        value for key, value in retained_attrs.items() if key.endswith("occluded_1")
+    )
+    counts["truncated_boxes_retained"] = sum(
+        value for key, value in retained_attrs.items() if key.endswith("truncated_1")
+    )
+    counts["attribute_rows"] = dict(sorted(retained_attrs.items()))
     return dict(counts)
 
 

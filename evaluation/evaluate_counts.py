@@ -16,6 +16,22 @@ def read_csv(path):
         return list(csv.DictReader(stream))
 
 
+def counting_accuracy_percent(predictions, ground_truth):
+    """Mean relative count accuracy on paired predictions and labels.
+
+    Each sample contributes max(0, 1 - |pred - truth| / max(truth, 1)) * 100.
+    Empty inputs have no defined accuracy and return None.
+    """
+    if len(predictions) != len(ground_truth):
+        raise ValueError("Predictions and ground truth must have equal length.")
+    if not predictions:
+        return None
+    return mean(
+        max(0.0, 1 - abs(int(predicted) - int(truth)) / max(int(truth), 1)) * 100
+        for predicted, truth in zip(predictions, ground_truth)
+    )
+
+
 def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
     truth_rows = read_csv(ground_truth_path)
     prediction_rows = read_csv(prediction_path)
@@ -55,6 +71,8 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
             raise ValueError(f"Lệch thời gian frame {i}. Kiểm tra lại video và FPS.")
     def summarize(selected_frames, selected_rows):
         errors = [abs(predictions[frame] - truth[frame]) for frame in selected_frames]
+        selected_predictions = [predictions[frame] for frame in selected_frames]
+        selected_truth = [truth[frame] for frame in selected_frames]
         latency = [float(row["inference_ms"]) for row in selected_rows if row.get("inference_ms")]
         processing_fps = [
             float(row["processing_fps"])
@@ -64,6 +82,7 @@ def evaluate(ground_truth_path, prediction_path, use_smoothed=False):
         return {
             "frames_evaluated": len(selected_frames),
             "mae": mean(errors) if errors else None,
+            "counting_accuracy_percent": counting_accuracy_percent(selected_predictions, selected_truth),
             "exact_count_percent": 100 * sum(error == 0 for error in errors) / len(errors) if errors else None,
             "mean_inference_ms": mean(latency) if latency else None,
             "inference_fps": 1000 / mean(latency) if latency and mean(latency) > 0 else None,

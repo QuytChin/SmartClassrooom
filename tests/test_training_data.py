@@ -11,7 +11,7 @@ import numpy as np
 from demo_lop_hoc import PersonDetector, parse_args
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
 from training.prepare_openimages_head import convert_boxes, read_head_boxes
-from training.prepare_openimages_head_person import prepare_split
+from training.prepare_openimages_head_person import _sanitize_yolo_line, _yolo_line, prepare_split
 from training.prepare_ucolaeo_head import parse_head_annotations, yolo_lines
 from training.prepare_scut_head_combined import copy_ucolaeo
 
@@ -56,6 +56,20 @@ bbox: 1,2,3,4
 
 
 class OpenImagesPreparationTests(unittest.TestCase):
+    def test_edge_boxes_remain_inside_image_after_decimal_rounding(self):
+        line = _yolo_line(1, (0.0, 0.0, 0.14453125, 0.2447917))
+        _, center_x, center_y, width, height = map(float, line.split())
+        self.assertGreaterEqual(center_x - width / 2, 0)
+        self.assertGreaterEqual(center_y - height / 2, 0)
+        self.assertLessEqual(center_x + width / 2, 1)
+        self.assertLessEqual(center_y + height / 2, 1)
+
+    def test_old_rounding_edge_excursion_is_repaired(self):
+        line = _sanitize_yolo_line("1 0.0722656 0.1223958 0.1445312 0.2447917")
+        _, center_x, center_y, width, height = map(float, line.split())
+        self.assertGreaterEqual(center_x - width / 2, 0)
+        self.assertGreaterEqual(center_y - height / 2, 0)
+
     def test_reads_only_human_head_and_deduplicates_boxes(self):
         fields = ["ImageID", "Source", "LabelName", "Confidence", "XMin", "XMax", "YMin", "YMax", "IsGroupOf"]
         rows = [
@@ -182,6 +196,17 @@ class DetectorCheckpointPathTests(unittest.TestCase):
                 yolo.return_value.names = {0: "head", 1: "person"}
                 detector = PersonDetector(str(checkpoint))
             yolo.assert_called_once_with(str(checkpoint.resolve()))
+            self.assertIs(detector.detector, yolo.return_value)
+
+    def test_detector_accepts_openvino_model_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model_dir = Path(directory) / "openvino_model"
+            model_dir.mkdir()
+            (model_dir / "model.xml").write_text("<xml />", encoding="utf-8")
+            with patch("demo_lop_hoc.YOLO") as yolo:
+                yolo.return_value.names = {0: "head", 1: "person"}
+                detector = PersonDetector(str(model_dir))
+            yolo.assert_called_once_with(str(model_dir.resolve()))
             self.assertIs(detector.detector, yolo.return_value)
 
     def test_detector_requires_joint_head_person_classes(self):

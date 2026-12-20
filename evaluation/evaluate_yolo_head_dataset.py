@@ -12,6 +12,7 @@ import cv2
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from evaluation.evaluate_scut_head import BoxMetrics
 from demo_lop_hoc import PersonDetector
+from evaluation.evaluate_counts import counting_accuracy_percent
 
 
 def read_yolo_boxes(path, width, height, class_id=0):
@@ -120,8 +121,16 @@ def evaluate(data, split, model, confidence, imgsz, preprocess, limit, output):
         "roi_filter": False,
         "tiling": False,
         "head_count_mae": mean(head_errors),
+        "head_counting_accuracy_percent": counting_accuracy_percent(
+            [row["head_count_pred"] for row in rows],
+            [row["head_count_gt"] for row in rows],
+        ),
         "head_exact_count_percent": 100 * sum(error == 0 for error in head_errors) / len(rows),
         "person_count_mae": mean(person_errors) if person_errors else None,
+        "person_counting_accuracy_percent": counting_accuracy_percent(
+            [row["person_count_pred"] for row in rows if row["person_count_gt"] is not None],
+            [row["person_count_gt"] for row in rows if row["person_count_gt"] is not None],
+        ),
         "person_exact_count_percent": (100 * sum(error == 0 for error in person_errors) / len(person_errors)
                                        if person_errors else None),
         "mean_inference_ms": mean(timings),

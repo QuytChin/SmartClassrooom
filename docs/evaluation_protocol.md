@@ -6,7 +6,7 @@ Git chưa có ground truth cho video mục tiêu. Máy hiện tại có bản SC
 
 Quy tắc count, hướng và nhãn unknown được ghi trong [`labeling_protocol.md`](labeling_protocol.md). Đây là quy trình tương lai; chưa có dữ liệu tự thu phù hợp để áp dụng.
 
-Đếm đúng là `count_pred == count_gt` tại frame đã chọn. `MAE = mean(abs(count_pred - count_gt))`. Báo số frame và MAE theo điều kiện. FPS đo trên cùng thiết bị, video, độ phân giải và cấu hình; nêu rõ thời gian có/không tính đọc và hiển thị. `ΔMAE = MAE(gốc) - MAE(phương án)`; `ΔFPS = FPS(phương án) - FPS(gốc)`. So model phải dùng cùng `target` (`heads` hoặc `visible_people`), frame, vùng quan sát và nhãn. Đầu và người là hai target khác nhau.
+Exact Count Rate là tỷ lệ frame có `count_pred == count_gt`. Counting Accuracy được tính riêng theo mỗi frame: `max(0, 1 - abs(count_pred - count_gt) / max(count_gt, 1)) * 100`, rồi lấy trung bình. `MAE = mean(abs(count_pred - count_gt))`. Báo số frame và MAE theo điều kiện. FPS đo trên cùng thiết bị, video, độ phân giải và cấu hình; nêu rõ thời gian có/không tính đọc và hiển thị. `ΔMAE = MAE(gốc) - MAE(phương án)`; `ΔFPS = FPS(phương án) - FPS(gốc)`. So model phải dùng cùng `target` (`heads` hoặc `visible_people`), frame, vùng quan sát và nhãn. Đầu và người là hai target khác nhau.
 
 Công cụ gán nhãn lấy mẫu ở frame 1 rồi cách nhau một giây theo FPS khai báo trong container. Timestamp là `(frame - 1) / FPS`, không phải timestamp nhúng trong file. Ghi nhận VFR nếu có; không dùng lịch cố định này cho video variable frame rate. Nhấn Esc tạo marker incomplete và file không được đem tính metric. Một mẫu mơ hồ được lưu `min_count`/`max_count` nhưng bị bỏ khỏi MAE chính, đồng thời tổng số loại ra phải báo cùng kết quả.
 
