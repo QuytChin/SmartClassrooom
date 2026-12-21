@@ -227,6 +227,40 @@ class AttendanceDB:
             )
             return cur.rowcount > 0
 
+    def update_student_profile(self, student_id: str, new_student_id: str, full_name: str) -> bool:
+        """Update identity fields and keep all records linked to the student."""
+        old_id, new_id = student_id.strip(), new_student_id.strip()
+        with self._connect() as conn:
+            current = conn.execute("SELECT * FROM students WHERE student_id = ?", (old_id,)).fetchone()
+            if current is None:
+                return False
+            if new_id != old_id and conn.execute(
+                "SELECT 1 FROM students WHERE student_id = ?", (new_id,)
+            ).fetchone() is not None:
+                raise ValueError("MSSV mới đã thuộc về một hồ sơ khác.")
+            if new_id != old_id:
+                conn.execute(
+                    "INSERT INTO students (student_id, full_name, class_name, profile_status, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (new_id, full_name.strip(), current["class_name"], current["profile_status"], current["created_at"]),
+                )
+                for table in ("face_embeddings", "attendance_records", "manual_requests", "behavior_events"):
+                    conn.execute(f"UPDATE {table} SET student_id = ? WHERE student_id = ?", (new_id, old_id))
+                conn.execute("DELETE FROM students WHERE student_id = ?", (old_id,))
+            else:
+                conn.execute("UPDATE students SET full_name = ? WHERE student_id = ?",
+                             (full_name.strip(), old_id))
+            # Pending camera outbox entries may be replayed after an offline interval.
+            for row in conn.execute("SELECT outbox_key, payload_json FROM camera_outbox WHERE kind = 'checkin'").fetchall():
+                try:
+                    payload = json.loads(row["payload_json"])
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if str(payload.get("student_id", "")).strip() == old_id:
+                    payload["student_id"] = new_id
+                    conn.execute("UPDATE camera_outbox SET payload_json = ? WHERE outbox_key = ?",
+                                 (json.dumps(payload, ensure_ascii=False), row["outbox_key"]))
+            return True
+
     def delete_student(self, student_id: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM students WHERE student_id = ?", (student_id.strip(),))
@@ -367,6 +401,20 @@ class AttendanceDB:
                 (student_id.strip(),),
             ).fetchone()
         return dict(row) if row else None
+
+    def find_student_by_name(self, full_name: str) -> Optional[dict]:
+        """Find an existing name ignoring case and repeated/leading whitespace."""
+        wanted = " ".join(full_name.split()).casefold()
+        if not wanted:
+            return None
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT student_id, full_name FROM students ORDER BY created_at"
+            ).fetchall()
+        for row in rows:
+            if " ".join(row["full_name"].split()).casefold() == wanted:
+                return dict(row)
+        return None
 
     def has_checked_in(self, session_id: int, student_id: str) -> bool:
         with self._connect() as conn:

@@ -167,7 +167,7 @@
       <section class="card" id="students">
         <div class="card-head"><div><h3>Hồ sơ sinh viên</h3><div class="card-hint">Duyệt hồ sơ trước khi cho phép điểm danh</div></div><input class="search-input" id="studentSearch" type="search" placeholder="Tìm theo MSSV hoặc họ tên" aria-label="Tìm hồ sơ sinh viên" /></div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Ảnh mẫu</th><th>MSSV</th><th>Họ tên</th><th>Số mẫu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+          <thead><tr><th>Ảnh khuôn mặt nhìn thẳng</th><th>MSSV</th><th>Họ tên</th><th>Số mẫu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
           <tbody id="stuBody"></tbody>
         </table></div>
       </section>
@@ -273,13 +273,15 @@
     }
 
     async function editStudent(sid, currentName) {
-      const newName = prompt(`Sửa Họ và tên cho MSSV ${sid}:`, currentName);
-      if (!newName || !newName.trim()) return;
+      const newSid = prompt("Sửa MSSV:", sid);
+      if (newSid === null || !newSid.trim()) return;
+      const newName = prompt("Sửa họ và tên:", currentName);
+      if (newName === null || !newName.trim()) return;
       const saved = await performDashboardAction(`/api/students/${encodeURIComponent(sid)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ full_name: newName.trim() }),
-      }, "Đã cập nhật họ tên.", "Không cập nhật được họ tên");
+        body: JSON.stringify({ student_id: newSid.trim(), full_name: newName.trim() }),
+      }, "Đã cập nhật MSSV và họ tên.", "Không cập nhật được thông tin");
       if (!saved) return;
       refreshDashboard();
     }
@@ -375,7 +377,7 @@
             : `<tr><td colspan="6" class="empty-state">Chưa có sinh viên đăng ký khuôn mặt.</td></tr>`)
           : visibleStudents.map((s) => {
             const thumb = s.has_preview
-              ? `<img class="thumb" src="/api/faces/${encodeURIComponent(s.student_id)}.jpg?t=${Date.now()}" />`
+              ? `<img class="thumb" alt="Ảnh khuôn mặt nhìn thẳng của ${esc(s.full_name)}" title="Ảnh khuôn mặt nhìn thẳng" src="/api/faces/${encodeURIComponent(s.student_id)}.jpg?t=${Date.now()}" />`
               : `<span class="muted">--</span>`;
             const isPending = s.profile_status !== "active";
             const badge = isPending
@@ -393,7 +395,7 @@
                 <td>${badge}</td>
                 <td style="display:flex;gap:6px;">
                   ${approveBtn}
-                  <button class="btn btn-blue btn-sm" data-action="edit" data-sid="${esc(s.student_id)}" data-name="${esc(s.full_name)}">Sửa tên</button>
+                  <button class="btn btn-blue btn-sm" data-action="edit" data-sid="${esc(s.student_id)}" data-name="${esc(s.full_name)}">Sửa thông tin</button>
                   <button class="btn btn-red btn-sm" data-action="delete" data-sid="${esc(s.student_id)}">Xóa</button>
                 </td>
               </tr>`;

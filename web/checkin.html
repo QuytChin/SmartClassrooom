@@ -410,16 +410,14 @@
             void audio.resume().catch(() => {});
           } catch { /* Visual instructions also work without audio. */ }
 
-          guideText.textContent = "Nhìn thẳng. Khi được nhắc, nhắm mắt 1 giây rồi mở lại.";
+          guideText.textContent = "Nhìn thẳng và chớp mắt tự nhiên một lần để xác minh.";
           setRing(5, "#2563eb");
           await sleep(1800);
           const frames = [];
           for (let i = 0; i < 12; i++) {
             if (!sessionValid || !cameraReady) return;
-            if (i === 0) guideText.textContent = "1/3 · Mở mắt, nhìn thẳng";
-            if (i === 3) guideText.textContent = "2/3 · Nhắm mắt trong 1 giây";
-            if (i === 7) {
-              guideText.textContent = "3/3 · Mở mắt lại và nhìn thẳng";
+            if (i === 4) {
+              guideText.textContent = "Đang ghi nhận lần chớp mắt...";
               if (audio?.state === "running") {
                 const tone = audio.createOscillator();
                 const gain = audio.createGain();
@@ -471,7 +469,7 @@
             }
             retryCount += 1;
             guideText.textContent = ({
-              LIVENESS_FAILED: "Giữ đầu yên. Nhắm mắt 1 giây, mở lại khi nghe tiếng báo.",
+              LIVENESS_FAILED: "Giữ đầu yên và chớp mắt rõ một lần.",
               MISMATCH: "Kiểm tra MSSV và nhìn thẳng như lúc đăng ký.",
               NO_FACE: "Đưa mặt vào giữa vòng tròn và nhìn về phía ánh sáng.",
               BLURRY: "Tăng ánh sáng và giữ camera cố định."

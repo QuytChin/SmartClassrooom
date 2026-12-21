@@ -97,10 +97,6 @@ def draw_text(
     safe = _ascii_safe(text)
     cv2.putText(
         image, safe, xy, cv2.FONT_HERSHEY_SIMPLEX, scale,
-        (12, 16, 24), thickness + 2, cv2.LINE_AA,
-    )
-    cv2.putText(
-        image, safe, xy, cv2.FONT_HERSHEY_SIMPLEX, scale,
         color, thickness, cv2.LINE_AA,
     )
 
@@ -212,7 +208,7 @@ def draw_buttons(
     overlay = frame.copy()
     toolbar_top = max(0, bottom - len(rows) * (btn_h + gap) - 7)
     cv2.rectangle(overlay, (8, toolbar_top), (w - 8, h - 7), (18, 26, 38), -1)
-    cv2.addWeighted(overlay, 0.68, frame, 0.32, 0, frame)
+    cv2.addWeighted(overlay, 0.88, frame, 0.12, 0, frame)
 
     for row_number, indexes in enumerate(rows):
         row_width = sum(widths[i] for i in indexes) + gap * max(0, len(indexes) - 1)
@@ -224,8 +220,8 @@ def draw_buttons(
             btn_w = widths[i]
             x2 = right
             x1 = max(8, x2 - btn_w)
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (31, 45, 66), -1)
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (90, 190, 235), 1)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (34, 49, 70), -1)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (105, 155, 205), 1)
             tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0]
             tx = x1 + max(5, (btn_w - tw) // 2)
             ty = y1 + (btn_h + int(12 * scale)) // 2
@@ -888,7 +884,7 @@ def main() -> None:
                     else:
                         line1 = f"Unknown #{tr['id']}"
 
-                    pose_text = att_info.get("alert_text", "CHUA RO")
+                    pose_text = f"HUONG DAU: {att_info.get('alert_text', 'CHUA RO')}"
                     if att_info.get("yaw") is not None:
                         pose_text = f"{pose_text} (Y:{att_info['yaw']:.0f} P:{att_info['pitch']:.0f})"
 
@@ -978,7 +974,7 @@ def main() -> None:
                 )
                 draw_text(
                     frame,
-                    f"PHIEN: {int(elapsed // 60):02d}:{int(elapsed % 60):02d} | Q THOAT | C DOI CAM | E DANG KY | I NAP ANH",
+                    f"PHIEN {int(elapsed // 60):02d}:{int(elapsed % 60):02d} | Q THOAT | C DOI CAM | S CHUP | D DEBUG",
                     (24, 132),
                     (190, 210, 230), 0.42,
                 )
@@ -1023,7 +1019,7 @@ def main() -> None:
                 if image_frame is None:
                     frame = np.full((720, 1280, 3), (18, 24, 34), dtype=np.uint8)
                     draw_text(frame, "SMART ROOM | CHE DO ANH", (28, 48), (90, 220, 255), 0.72, 2)
-                    draw_text(frame, "Bam nut NAP ANH (hoac phim I) de chon anh lop hoc", (28, 92), scale=0.62)
+                    draw_text(frame, "Anh quet tu camera. Bam TRUC TIEP de quay lai.", (28, 92), (205, 215, 230), 0.62)
                 else:
                     frame = image_frame.copy()
 
@@ -1036,17 +1032,14 @@ def main() -> None:
             if mode == "camera":
                 btns = [
                     ("switch_camera", "DOI CAMERA"),
-                    ("enroll", "DANG KY"),
                     ("debug", "DEBUG"),
                     ("capture_scan", "CHUP QUET"),
-                    ("open_image", "CHON ANH"),
                     ("export_csv", "XUAT CSV"),
                 ]
             else:
                 btns = [
                     ("switch_camera", "DOI CAMERA"),
                     ("camera", "TRUC TIEP"),
-                    ("open_image", "CHON ANH"),
                     ("export_csv", "XUAT CSV"),
                 ]
             draw_buttons(frame, btns, button_rects)
@@ -1066,8 +1059,6 @@ def main() -> None:
 
             if key in (ord("q"), ord("Q"), 27):
                 break
-            elif key in (ord("e"), ord("E")):
-                action = "enroll"
             elif key in (ord("d"), ord("D")):
                 action = "debug"
             elif key in (ord("a"), ord("A")):
@@ -1078,8 +1069,6 @@ def main() -> None:
                 )
             elif key in (ord("s"), ord("S"), ord(" ")) and mode == "camera":
                 action = "capture_scan"
-            elif key in (ord("i"), ord("I")):
-                action = "open_image"
             elif key in (ord("r"), ord("R")):
                 action = "export_csv"
             elif key in (ord("f"), ord("F")):
@@ -1115,18 +1104,7 @@ def main() -> None:
                     set_banner(f"Da chuyen sang camera {camera_index}.", 3.0)
 
             # Xử lý các action từ nút bấm hoặc phím tắt
-            if action == "enroll" and mode == "camera":
-                res = prompt_enroll_student()
-                if res is not None:
-                    sid, full_name = res
-                    enroll_state = {
-                        "student_id": sid,
-                        "full_name": full_name,
-                        "collected": 0,
-                        "last_capture_t": 0.0,
-                    }
-                    set_banner(f"Bat dau dang ky {sid} - {full_name}. Giu mat truoc cam...", 5.0)
-            elif action == "debug":
+            if action == "debug":
                 debug_mode = not debug_mode
                 if not debug_mode:
                     try:
@@ -1140,20 +1118,6 @@ def main() -> None:
                 )
                 mode = "image"
                 set_banner(f"Da chup & quet: {total_f} dau, {people_f} nguoi; nhan dien {rec_f} ten.", 5.0)
-            elif action == "open_image":
-                camera_retry_enabled = False
-                img_path = choose_image_file()
-                if img_path:
-                    loaded = imread_unicode(img_path)
-                    if loaded is None:
-                        set_banner(f"Khong doc duoc anh: {Path(img_path).name}", 5.0)
-                    else:
-                        image_frame, total_f, rec_f, people_f = scan_static_image(
-                            loaded, preprocessor, face_engine, image_pose, gallery,
-                            yolo_img_head, yolo_img_person
-                        )
-                        mode = "image"
-                        set_banner(f"Da quet {Path(img_path).name}: {total_f} dau, {people_f} nguoi; {rec_f} nhan dien.", 5.0)
             elif action == "camera":
                 camera_retry_enabled = True
                 if camera is None:

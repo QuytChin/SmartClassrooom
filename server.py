@@ -273,6 +273,7 @@ class ApproveStudentPayload(BaseModel):
 
 
 class UpdateStudentPayload(BaseModel):
+    student_id: str = Field(min_length=1, max_length=64)
     full_name: str = Field(min_length=1, max_length=120)
 
 
@@ -359,6 +360,8 @@ def health_check():
 def get_face_preview(student_id: str):
     safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
     path = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
+    if not path.is_file():
+        path = FACES_PREVIEW_DIR / safe_id / "pose_1.jpg"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Chưa có ảnh đại diện mẫu")
     return FileResponse(str(path), media_type="image/jpeg")
@@ -486,7 +489,8 @@ def get_dashboard_data(request: Request):
     students = db.list_students(sess["class_name"])
     for st in students:
         safe_id = "".join(c for c in st["student_id"] if c.isalnum() or c in "-_")
-        st["has_preview"] = (FACES_PREVIEW_DIR / f"{safe_id}.jpg").is_file()
+        st["has_preview"] = ((FACES_PREVIEW_DIR / f"{safe_id}.jpg").is_file()
+                             or (FACES_PREVIEW_DIR / safe_id / "pose_1.jpg").is_file())
 
     manual_reqs = db.list_manual_requests(sess["id"], sess["class_name"])
     events = db.get_behavior_events(sess["id"], limit=25, class_name=sess["class_name"])
@@ -518,12 +522,28 @@ def approve_student(student_id: str, payload: ApproveStudentPayload):
 
 @app.put("/api/students/{student_id}", dependencies=[Depends(require_staff)])
 def update_student(student_id: str, payload: UpdateStudentPayload):
+    new_sid = payload.student_id.strip()
     name = payload.full_name.strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="Họ tên không được để trống.")
-    if not db.update_student_name(student_id, name):
+    if not name or not new_sid:
+        raise HTTPException(status_code=400, detail="MSSV và họ tên không được để trống.")
+    try:
+        updated = db.update_student_profile(student_id, new_sid, name)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not updated:
         raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên.")
-    return {"ok": True, "student_id": student_id, "full_name": name}
+    if new_sid != student_id:
+        old_safe = "".join(c for c in student_id if c.isalnum() or c in "-_")
+        new_safe = "".join(c for c in new_sid if c.isalnum() or c in "-_")
+        old_preview = FACES_PREVIEW_DIR / f"{old_safe}.jpg"
+        new_preview = FACES_PREVIEW_DIR / f"{new_safe}.jpg"
+        old_samples = FACES_PREVIEW_DIR / old_safe
+        new_samples = FACES_PREVIEW_DIR / new_safe
+        if old_preview.is_file():
+            old_preview.replace(new_preview)
+        if old_samples.is_dir():
+            old_samples.replace(new_samples)
+    return {"ok": True, "student_id": new_sid, "full_name": name}
 
 
 @app.delete("/api/students/{student_id}", dependencies=[Depends(require_staff)])
@@ -638,6 +658,15 @@ def expire_enrollment(key):
         enrollments.pop(key, None)
 
 
+def _find_registered_face(embedding):
+    """Return the best existing identity when an enrollment face is recognized."""
+    gallery = db.load_gallery(only_active=False)
+    sid, full_name, similarity = face_engine.match_embedding(embedding, gallery)
+    if sid is None:
+        return None
+    return {"student_id": sid, "full_name": full_name, "similarity": similarity}
+
+
 @app.post("/api/enroll")
 def enroll_student(payload: EnrollRequest):
     t0 = time.monotonic()
@@ -649,6 +678,8 @@ def enroll_student(payload: EnrollRequest):
         raise HTTPException(status_code=403, detail="QR đã hết hạn hoặc thuộc buổi học khác.")
     if db.get_student(sid) is not None:
         raise HTTPException(status_code=409, detail="MSSV đã có hồ sơ; liên hệ giảng viên để cập nhật.")
+    if db.find_student_by_name(name) is not None:
+        raise HTTPException(status_code=409, detail="Họ tên này đã có hồ sơ đăng ký.")
     owner = (payload.session_id, sid, name, payload.token)
     with vision_lock:
         now = time.monotonic()
@@ -692,6 +723,14 @@ def enroll_student(payload: EnrollRequest):
         if sharp < MIN_FACE_SHARPNESS_LAPLACIAN * .45:
             return progress("Giữ yên và tăng ánh sáng")
         chosen = flow["samples"]
+        if payload.step == 0:
+            duplicate = _find_registered_face(emb)
+            if duplicate is not None:
+                enrollments.pop(key, None)
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Khuôn mặt đã có hồ sơ đăng ký ({duplicate['student_id']}).",
+                )
         if chosen:
             gallery = {sid: {"embeddings": [chosen[0][2]]}}
             if not face_engine.verify_1to1(emb, sid, gallery, SFACE_COSINE_THRESHOLD)[0]:
@@ -711,11 +750,21 @@ def enroll_student(payload: EnrollRequest):
             raise HTTPException(status_code=403, detail="QR đã hết hạn trong lúc đăng ký.")
         if db.get_student(sid) is not None:
             raise HTTPException(status_code=409, detail="MSSV vừa được đăng ký; hồ sơ không bị ghi đè.")
+        if db.find_student_by_name(name) is not None:
+            raise HTTPException(status_code=409, detail="Họ tên này vừa được đăng ký; hồ sơ không bị ghi đè.")
+        duplicate = _find_registered_face(chosen[0][2])
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Khuôn mặt này vừa được đăng ký ({duplicate['student_id']}); hồ sơ không bị ghi đè.",
+            )
         class_name = active_session["class_name"]
         db.upsert_student(sid, name, class_name, profile_status=status)
         for sharp, _, emb in chosen:
             db.add_embedding(sid, emb, sharp)
         _save_face_enrollment_samples(sid, chosen)
+        # Step zero is the explicitly validated frontal sample used by the dashboard.
+        _save_face_preview(sid, chosen[0][1])
 
     msg = (
         f"Đăng ký thành công {name} ({sid}) với {len(chosen)} mẫu nét!"

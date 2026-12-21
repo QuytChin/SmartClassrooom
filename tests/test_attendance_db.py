@@ -21,6 +21,14 @@ class CosineMatcher:
 
 
 class AttendanceDatabaseTests(unittest.TestCase):
+    def test_name_lookup_ignores_case_and_repeated_whitespace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = AttendanceDB(Path(directory) / "test.db")
+            db.upsert_student("TEST001", "Nguyen Van An", "TEST_CLASS", "pending")
+            match = db.find_student_by_name("  NGUYEN   VAN an ")
+            self.assertEqual(match["student_id"], "TEST001")
+            self.assertIsNone(db.find_student_by_name("Nguyen Van Binh"))
+
     def test_latest_session_reports_closed_state(self):
         with tempfile.TemporaryDirectory() as directory:
             db = AttendanceDB(Path(directory) / "test.db")
