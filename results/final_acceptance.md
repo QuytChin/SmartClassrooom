@@ -21,12 +21,12 @@ Giữ `models/yolo26n-head-person.pt` làm baseline: YOLO26n P2, class 0 Head, c
 | Webcam 4–5 người thật | **NOT VERIFIED** | Webcam smoke chạy nhưng không có GT/khung người được xác nhận. |
 | Camo/iPhone | **NOT RUN** | Laptop webcam pilot chưa có ground truth. |
 | Tracking ID metrics | **NOT VERIFIED** | Chưa có video lớp nối frame có track IDs ground truth. |
-| Test suite | **PASS** | 73/73 tests sau mở rộng camera telemetry/OpenVINO path; `py_compile` và `git diff --check` pass. |
+| Test suite | **PASS** | `.venv\Scripts\python.exe -m unittest discover -s tests -q`: 77/77 passed; `git diff --check` passed. |
 | License/attribution | **Documented, review still needed** | Model card CrowdHuman: AGPL-3.0 AND CC-BY-NC-4.0; Open Images per-image CC BY 2.0 and boxes CC BY 4.0. See [model sources](../docs/model_sources.md). |
 
 ## Dữ liệu và training
 
-Fine-tune bổ sung 8 epoch từ candidate trước (không train từ đầu), cùng 1.570 train images density-filtered. Trên independent test 100 ảnh public 4–5 người, ở conf 0,05 candidate Person mAP50 tăng từ 31,8% lên 48,9%, còn Head mAP50 giảm từ 68,7% xuống 63,9%. Ở ngưỡng được chọn trên validation riêng cho từng class, Person detection và Counting Accuracy cải thiện nhẹ; Head detection và Counting Accuracy giảm. Checkpoint/dataset/ảnh giữ trong `.codex-build/`, không commit. Chi tiết: [extended fine-tune benchmark](extended_finetune_benchmark.md).
+Fine-tune trước đó từ candidate được mô tả ở [extended fine-tune benchmark](extended_finetune_benchmark.md). Thử nghiệm mới khởi tạo từ weights baseline, 8 epoch trên cùng 1.570 ảnh. Trên independent test tại 640, Person detection tăng nhưng counting accuracy giảm; Head precision/recall/mAP50 giảm dù counting accuracy tăng 1,7 điểm. Ở 960, Head precision/recall/mAP50 và counting accuracy đều kém hơn baseline; Person detection/counting accuracy nhích lên. Không đổi model mặc định. Checkpoint/dataset/ảnh giữ trong `.codex-build/`, không commit. Chi tiết A/B và validation-selected thresholds: [baseline initialized fine-tune](baseline_initialized_finetune.md).
 
 ## Lệnh chạy
 
