@@ -60,3 +60,9 @@ The existing overlapping-crop path was experimentally triggered at 800 px width 
 ## Follow-up: confidence by predicted Head box size
 
 Because test Head boxes are smaller than train boxes, a validation-only sweep tried separate confidence thresholds for predicted Head boxes below/above area cutoffs of 0.5%, 1%, 2% and 3% of image area. Across 224 combinations, the best result tied the ordinary global threshold: P/R/Counting Accuracy 79.91/79.91/79.69% (minimum 79.69%). It did not reach 80% on all three metrics, so no size-conditioned confidence logic was added. Sweep data is local under ignored `.codex-build/results/head_size_confidence_sweep_val.json`.
+
+## Follow-up: low learning-rate fine-tune
+
+A two-epoch CPU fine-tune started from the shipped baseline on the existing 1,570-image train / 585-image validation set (640 px, batch 4, AdamW, `lr0=0.0002`). It completed and produced a local checkpoint; no dataset was downloaded and the shipped weights were not changed. General validation was Head P/R/mAP50 72.0/65.9/63.9% and Person 49.8/52.6/38.9%.
+
+On the separate 59-image target validation set, a 960 px confidence sweep gave candidate Head P/R/mAP50/Counting Accuracy 74.1/74.4/67.0/72.7% at confidence 0.30; Person 58.2/59.6/40.7/67.4% at 0.20. The baseline on the same images and sweep reached Head 78.6/82.2/78.2/75.8% at 0.40, and Person 51.2/56.9/36.1/68.3% at 0.20. The fine-tune did not improve Head or clear all 80% criteria for either class. It was rejected without a test-set run and remains local under ignored `.codex-build/`. Full training details are in [training report](training_report.md).

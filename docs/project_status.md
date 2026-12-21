@@ -24,6 +24,7 @@ Cập nhật: 2026-12-22 (giờ Việt Nam). Nhánh làm việc: `smart`, theo d
 - YOLO26n webcam smoke mới: camera 0 mở 1280×720, 90 frame, confidence 0,15, imgsz 640, cửa sổ fullscreen; model chạy và ghi CSV nhưng không thấy box nào. Không có quan sát/nhãn xác nhận có người trong khung nên chưa kết luận model bỏ sót.
 - Grid validation YOLO26n ban đầu trên SCUT Part A 400 ảnh: conf 0,10/imgsz 640 cho MAE 12,38; conf 0,05/imgsz 960 cho MAE 7,07 và recall@0,5 68,9%. Bảng và hạn chế xem [yolo26n_validation.md](../results/yolo26n_validation.md). Đây không phải hiệu năng camera lớp.
 - CrowdHuman model card công bố validation mAP50–95 0,4876 overall; đó là kết quả tự báo cáo của tác giả model trên split có chung video ID giữa train/val, chưa phải benchmark độc lập của dự án. Model weights được giữ cục bộ, không đưa vào Git.
+- Fine-tune low-LR vừa hoàn tất trên dữ liệu v3 có sẵn (hai epoch, CPU, AdamW `lr0=0.0002`). Trên target validation 59 ảnh, candidate Head tốt nhất chỉ P/R/Counting Accuracy 74,1/74,4/72,7%; baseline cùng sweep cao hơn ở các tiêu chí cần đồng thời. Candidate không đạt mục tiêu 80%, không chạy holdout, và không được chọn làm default. Chi tiết tại [training report](../results/training_report.md) và [phase 2 benchmark](../results/phase2_benchmark.md).
 
 ## Hạn chế còn mở
 

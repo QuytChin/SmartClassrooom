@@ -15,6 +15,9 @@ def main():
     parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--optimizer", choices=("auto", "AdamW", "SGD"), default="auto")
+    parser.add_argument("--lr0", type=float, default=0.001,
+                        help="Initial learning rate; auto optimizer may choose its own value.")
     parser.add_argument("--scale", type=float, default=0.5,
                         help="Ultralytics RandomPerspective scale range; larger values add stronger zoom/crop variation.")
     parser.add_argument("--mosaic", type=float, default=1.0,
@@ -28,6 +31,9 @@ def main():
     if not 0 <= args.scale <= 1.5 or not 0 <= args.mosaic <= 1:
         parser.error("scale cần trong [0, 1.5], mosaic trong [0, 1].")
 
+    if args.lr0 <= 0:
+        parser.error("lr0 phải lớn hơn 0.")
+
     torch.set_num_threads(min(12, torch.get_num_threads()))
     model = YOLO(str(args.model))
     model.train(
@@ -40,6 +46,8 @@ def main():
         patience=min(5, args.epochs),
         seed=args.seed,
         deterministic=True,
+        optimizer=args.optimizer,
+        lr0=args.lr0,
         close_mosaic=min(3, max(1, args.epochs // 3)),
         scale=args.scale,
         mosaic=args.mosaic,
