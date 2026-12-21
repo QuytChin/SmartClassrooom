@@ -202,7 +202,7 @@ class CameraContractTests(unittest.TestCase):
             client.checkin({"session_id": 3, "student_id": str(i)})
         client.checkin({"session_id": 3, "student_id": "overflow"})
         self.assertEqual(client._checkins.qsize(), client._checkins.maxsize)
-        self.assertIn("Hang doi diem danh day", client.snapshot()[1])
+        self.assertIn("Hàng đợi điểm danh đầy", client.snapshot()[1])
 
     def test_queue_overflow_error_survives_successful_state_poll(self):
         client = ClassroomSync("http://localhost:8080")
@@ -217,7 +217,7 @@ class CameraContractTests(unittest.TestCase):
 
         client._request = request
         client._run()
-        self.assertIn("Hang doi diem danh day", client.snapshot()[1])
+        self.assertIn("Hàng đợi điểm danh đầy", client.snapshot()[1])
 
     def test_outbox_item_survives_client_restart_until_acknowledged(self):
         with tempfile.TemporaryDirectory() as directory:

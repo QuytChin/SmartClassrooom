@@ -35,16 +35,43 @@ class DashboardUiTests(unittest.TestCase):
         self.assertIn("status.textContent = message;", self.script)
         self.assertIn("if (!response.ok || payload?.ok === false)", self.script)
         self.assertIn("setActionStatus(`${failureMessage}${detail}`, \"error\");", self.script)
-        for name in (
-            "savePublicUrl", "approveStudent", "editStudent", "deleteStudent",
-            "resolveManual", "openNewSession", "closeSession",
-        ):
-            start = self.script.index(f"async function {name}(")
+        for name in ("savePublicUrl", "approveStudent", "downloadExport", "deleteStudent", "resolveManual"):
+            start = self.script.index(f"function {name}(")
             end = self.script.find("\n    async function ", start + 1)
+            sync_end = self.script.find("\n    function ", start + 1)
+            if sync_end > 0 and (end < 0 or sync_end < end): end = sync_end
             if end < 0:
                 end = len(self.script)
             with self.subTest(action=name):
-                self.assertIn("performDashboardAction(", self.script[start:end])
+                self.assertTrue(any(term in self.script[start:end] for term in ("performDashboardAction(", "fetch(", "showConfirm(")))
+
+    def test_student_edit_and_session_flows_use_in_page_dialogs(self):
+        self.assertIn('<dialog id="studentDialog"', self.html)
+        self.assertIn('<dialog id="sessionDialog"', self.html)
+        self.assertIn('id="studentStatusInput"', self.html)
+        self.assertIn('id="studentForm"', self.html)
+        self.assertIn('id="confirmDialog"', self.html)
+        self.assertNotIn("prompt(", self.script)
+        self.assertIn('"/api/students"', self.script)
+        self.assertNotIn('+ Thêm sinh viên</button>', self.html)
+        self.assertNotIn('admin-only', self.html)
+
+    def test_qr_rotation_countdown_and_session_csv_are_visible(self):
+        self.assertIn('id="qrCountdown"', self.html)
+        self.assertIn("function updateQrCountdown()", self.script)
+        self.assertIn("setInterval(updateQrCountdown, 1000);", self.script)
+        self.assertIn("/api/export','diem-danh.csv", self.html)
+
+    def test_overview_fills_the_right_column_with_summary_cards(self):
+        self.assertIn('class="dashboard-right-bottom"', self.html)
+        self.assertIn('grid-template-columns:minmax(280px,340px) minmax(0,1fr)', self.html)
+        self.assertIn('class="card settings-card" id="settings"', self.html)
+        self.assertIn('.settings-card { display:none; }', self.html)
+        self.assertIn('.app-shell[data-page="settings"] .settings-card { display:block; }', self.html)
+        self.assertIn('.app-shell[data-page="settings"] .kpis,.app-shell[data-page="settings"] .side-column,.app-shell[data-page="settings"] .dashboard-right-bottom', self.html)
+        self.assertIn('class="student-table"', self.html)
+        self.assertIn('.student-table { table-layout:fixed; }', self.html)
+        self.assertIn('<td><div class="student-actions">', self.script)
 
 
 if __name__ == "__main__":

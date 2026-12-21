@@ -192,9 +192,9 @@ class AttentionMonitor:
         if abs(yaw) > HEAD_TURN_THRESHOLD_DEGREES:
             return "distracted", "QUAY NGANG"
         if pitch < HEAD_DOWN_THRESHOLD_DEGREES:
-            return "distracted", "CUI DAU"
+            return "distracted", "CÚI ĐẦU"
         if pitch > HEAD_UP_THRESHOLD_DEGREES:
-            return "distracted", "NGANG CAO"
+            return "distracted", "NGẨNG CAO"
         return "facing", None
 
     def update(
@@ -241,7 +241,7 @@ class AttentionMonitor:
                     "status": "unknown",
                     "reason": None,
                     "alert_level": None,
-                    "alert_text": "CHUA RO",
+                    "alert_text": "CHƯA RÕ",
                     "yaw": None,
                     "pitch": None,
                     "new_inattentive_event": False,
@@ -252,7 +252,7 @@ class AttentionMonitor:
 
             status, reason = self.classify_pose(face["yaw"], face["pitch"])
             alert_level = None
-            alert_text = "HUONG CAMERA"
+            alert_text = "HƯỚNG CAMERA"
             new_event = False
             delta_inattentive = 0.0
             observed_duration = 0.0
@@ -266,7 +266,7 @@ class AttentionMonitor:
                 observed_duration = duration
                 if duration >= INATTENTIVE_AFTER_SECONDS:
                     alert_level = "prolonged_direction"
-                    alert_text = f"HUONG DAU LECH LAU: {reason}"
+                    alert_text = f"HƯỚNG ĐẦU LỆCH LÂU: {reason}"
                     summary["alerts"] += 1
                     delta_inattentive = dt
                     if not state["event_counted"]:
@@ -274,7 +274,7 @@ class AttentionMonitor:
                         state["event_counted"] = True
                 elif duration >= WARNING_AFTER_SECONDS:
                     alert_level = "warning"
-                    alert_text = f"HUONG DAU LECH: {reason}"
+                    alert_text = f"HƯỚNG ĐẦU LỆCH: {reason}"
                     summary["alerts"] += 1
                 else:
                     alert_text = reason

@@ -4,10 +4,10 @@ param(
     [int]$Port = 8080,
 
     [ValidateRange(0, 5)]
-    [int]$CameraIndex = 1,
+    [int]$CameraIndex = 0,
 
     [ValidateSet("DSHOW", "MSMF")]
-    [string]$CameraBackend = "DSHOW",
+    [string]$CameraBackend = "MSMF",
 
     [string]$DatabasePath = "",
 
@@ -133,11 +133,12 @@ try {
 
     Write-Host "SMART ROOM backend ready: http://localhost:$Port/dashboard"
     Write-Host "Dashboard username: teacher"
+    $teacherPassword = if ($env:SMART_ROOM_TEACHER_PASSWORD) { $env:SMART_ROOM_TEACHER_PASSWORD } else { $env:SMART_ROOM_ADMIN_TOKEN }
     if ($HideAdminToken) {
-        Write-Host "Dashboard password: [hidden for smoke test]"
+        Write-Host "Dashboard password: [hidden]"
     }
     else {
-        Write-Host "Dashboard password (temporary admin token): $env:SMART_ROOM_ADMIN_TOKEN"
+        Write-Host "Dashboard password: $teacherPassword"
     }
     Write-Host "Using camera index $CameraIndex ($CameraBackend). Close the SMART ROOM window to stop the backend."
     if ($OpenDashboard) {

@@ -227,7 +227,10 @@ class AttendanceDB:
             )
             return cur.rowcount > 0
 
-    def update_student_profile(self, student_id: str, new_student_id: str, full_name: str) -> bool:
+    def update_student_profile(
+        self, student_id: str, new_student_id: str, full_name: str,
+        profile_status: Optional[str] = None,
+    ) -> bool:
         """Update identity fields and keep all records linked to the student."""
         old_id, new_id = student_id.strip(), new_student_id.strip()
         with self._connect() as conn:
@@ -239,16 +242,18 @@ class AttendanceDB:
             ).fetchone() is not None:
                 raise ValueError("MSSV mới đã thuộc về một hồ sơ khác.")
             if new_id != old_id:
+                status = profile_status or current["profile_status"]
                 conn.execute(
                     "INSERT INTO students (student_id, full_name, class_name, profile_status, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (new_id, full_name.strip(), current["class_name"], current["profile_status"], current["created_at"]),
+                    (new_id, full_name.strip(), current["class_name"], status, current["created_at"]),
                 )
                 for table in ("face_embeddings", "attendance_records", "manual_requests", "behavior_events"):
                     conn.execute(f"UPDATE {table} SET student_id = ? WHERE student_id = ?", (new_id, old_id))
                 conn.execute("DELETE FROM students WHERE student_id = ?", (old_id,))
             else:
-                conn.execute("UPDATE students SET full_name = ? WHERE student_id = ?",
-                             (full_name.strip(), old_id))
+                status = profile_status or current["profile_status"]
+                conn.execute("UPDATE students SET full_name = ?, profile_status = ? WHERE student_id = ?",
+                             (full_name.strip(), status, old_id))
             # Pending camera outbox entries may be replayed after an offline interval.
             for row in conn.execute("SELECT outbox_key, payload_json FROM camera_outbox WHERE kind = 'checkin'").fetchall():
                 try:
@@ -260,6 +265,14 @@ class AttendanceDB:
                     conn.execute("UPDATE camera_outbox SET payload_json = ? WHERE outbox_key = ?",
                                  (json.dumps(payload, ensure_ascii=False), row["outbox_key"]))
             return True
+
+    def get_student_embedding_count(self, student_id: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS count FROM face_embeddings WHERE student_id = ?",
+                (student_id.strip(),),
+            ).fetchone()
+            return int(row["count"])
 
     def delete_student(self, student_id: str) -> bool:
         with self._connect() as conn:
@@ -540,7 +553,7 @@ class AttendanceDB:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def resolve_manual_request(self, request_id: int, approve: bool, note: str = "GV duyet thu cong") -> bool:
+    def resolve_manual_request(self, request_id: int, approve: bool, note: str = "Giảng viên duyệt thủ công") -> bool:
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with self._connect() as conn:
             row = conn.execute(
@@ -609,6 +622,7 @@ class AttendanceDB:
         session_id: int,
         class_name: str,
         output_dir: Path = OUTPUTS_DIR,
+        *, localized: bool = False,
     ) -> Optional[Path]:
         """Xuất báo cáo điểm danh & mức độ tập trung của buổi học ra CSV (UTF-8-SIG cho Excel)."""
         try:
@@ -632,16 +646,30 @@ class AttendanceDB:
             ]
             with csv_path.open("w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.DictWriter(f, fieldnames=fields)
-                writer.writeheader()
+                if localized:
+                    writer.writerow(dict(zip(fields, [
+                        "MSSV", "Họ và tên", "Thời gian điểm danh", "Trạng thái",
+                        "Nguồn điểm danh", "Ghi chú", "Độ tương đồng",
+                        "Số lần mất tập trung", "Tổng số giây mất tập trung",
+                    ], strict=True)))
+                else:
+                    writer.writeheader()
+                labels = {
+                    "Co mat": "Có mặt", "Di muon": "Đi muộn", "Co mat (Thu cong)": "Có mặt (thủ công)",
+                    "manual": "Thủ công", "classroom_cam": "Camera lớp", "mobile_1to1": "Điện thoại",
+                    "GV duyet thu cong": "Giảng viên duyệt thủ công", "unknown": "Chưa rõ",
+                } if localized else {}
                 for r in records:
+                    source = r.get("source") or "unknown"
+                    note = r.get("note") or ""
                     writer.writerow(
                         {
                             "mssv": r["student_id"],
                             "ho_ten": r["full_name"],
                             "thoi_gian_diem_danh": r["checked_in_at"],
-                            "trang_thai": r["status"],
-                            "nguon_diem_danh": r.get("source") or "unknown",
-                            "ghi_chu": r.get("note") or "",
+                            "trang_thai": labels.get(r["status"], r["status"]),
+                            "nguon_diem_danh": labels.get(source, source),
+                            "ghi_chu": labels.get(note, note),
                             "do_tuong_dong": f"{r['similarity']:.3f}",
                             "so_lan_mat_tap_trung": r["inattentive_events"],
                             "tong_giay_mat_tap_trung": round(r["inattentive_seconds"], 1),

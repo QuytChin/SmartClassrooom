@@ -45,8 +45,7 @@ CAMERA_PROCESS_MAX_WIDTH = 960
 CAMERA_POSE_MAX_WIDTH = 640
 CAMERA_HEAD_INTERVAL_SECONDS = 0.30
 CAMERA_UNKNOWN_REFRESH_FRAMES = 4
-WINDOW_NAME = "SMART ROOM | Phat hien - Diem danh - Quan sat huong dau"
-DEBUG_WINDOW_NAME = "SMART ROOM | Pipeline Xu ly anh so (Chuong 5)"
+WINDOW_NAME = "SMART ROOM | Phát hiện - Điểm danh - Quan sát hướng đầu"
 
 # Tiền xử lý ảnh số (CIELAB Adaptive Gamma + CLAHE + Chương 5 Segmentation)
 LOW_LIGHT_LUMINANCE_THRESHOLD = 105.0

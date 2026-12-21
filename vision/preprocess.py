@@ -141,8 +141,15 @@ class ImagePreprocessor:
         aligned_face: Optional[np.ndarray] = None,
         sharpness: float = 0.0,
         similarity: float = 0.0,
+        render_text=None,
     ) -> np.ndarray:
         """Tạo lưới 2x2 trực quan hóa các bước Xử lý ảnh số (bật bằng phím D)."""
+        def label(image, text, xy, color, scale):
+            if render_text:
+                render_text(image, text, xy, color, scale)
+            else:
+                cv2.putText(image, text, xy, cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
+
         tile_w, tile_h = 420, 250
 
         p1 = cv2.resize(raw_bgr, (tile_w, tile_h))
@@ -159,7 +166,7 @@ class ImagePreprocessor:
             cv2.rectangle(p4, (20, 45), (180, 205), (90, 220, 255), 1)
             cv2.putText(p4, "Aligned 112x112", (20, 228), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 230, 255), 1)
         else:
-            cv2.putText(p4, "Chua co mat", (35, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (140, 160, 180), 1)
+            label(p4, "Chưa có mẫu" if render_text else "No sample", (35, 130), (140, 160, 180), 0.65)
 
         cv2.putText(p4, f"L mean: {enhance_info['mean_l']:.1f}", (200, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (235, 240, 250), 1)
         cv2.putText(p4, f"L std:  {enhance_info['std_l']:.1f}", (200, 105), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (235, 240, 250), 1)
@@ -168,14 +175,14 @@ class ImagePreprocessor:
         cv2.putText(p4, f"Cosine: {similarity:.3f}", (200, 195), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (90, 220, 255), 1)
 
         labels = [
-            (p1, "1. Anh goc (BGR)"),
+            (p1, "1. Ảnh gốc (BGR)" if render_text else "1. BGR"),
             (p2, f"2. CIELAB Gamma={enhance_info['gamma']:.2f} + CLAHE={'ON' if enhance_info['clahe'] else 'OFF'}"),
             (p3, "3. Sobel + Adaptive Thresh + Morph (C5)"),
-            (p4, "4. Face Alignment & Chi so XLAS"),
+            (p4, "4. Căn chỉnh khuôn mặt và chỉ số" if render_text else "4. Face alignment"),
         ]
         for panel, title in labels:
             cv2.rectangle(panel, (0, 0), (tile_w, 28), (15, 20, 30), -1)
-            cv2.putText(panel, title, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (90, 220, 255), 1, cv2.LINE_AA)
+            label(panel, title, (8, 20), (90, 220, 255), 0.52)
 
         top = np.hstack((p1, p2))
         bottom = np.hstack((p3, p4))

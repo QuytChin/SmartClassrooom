@@ -19,7 +19,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 from urllib.parse import urlsplit
 
 import cv2
@@ -27,7 +27,8 @@ import numpy as np
 import qrcode
 import qrcode.image.svg
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBasic, HTTPBasicCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
@@ -42,7 +43,7 @@ from config import (
 from database.attendance_db import AttendanceDB
 from vision.face_recognizer import FaceRecognitionEngine
 from vision.head_pose import HeadPoseEstimator
-from vision.liveness import detect_phone_screen_bezel, verify_true_blink_sequence
+from vision.liveness import detect_phone_screen_bezel, verify_checkin_liveness
 from vision.enrollment import STEPS, face_position, matches_step
 from vision.preprocess import ImagePreprocessor
 
@@ -57,10 +58,15 @@ QR_TOKEN_HEX_LENGTH = 32  # 128-bit truncated HMAC; every phone request schema a
 COMMON_API_TOKEN = os.environ.get("SMART_ROOM_API_TOKEN", "")
 ADMIN_TOKEN = os.environ.get("SMART_ROOM_ADMIN_TOKEN") or COMMON_API_TOKEN or secrets.token_urlsafe(32)
 CAMERA_TOKEN = os.environ.get("SMART_ROOM_CAMERA_TOKEN") or COMMON_API_TOKEN or secrets.token_urlsafe(32)
+TEACHER_PASSWORD = os.environ.get("SMART_ROOM_TEACHER_PASSWORD") or ADMIN_TOKEN
+SESSION_SIGNING_SECRET = (os.environ.get("SMART_ROOM_SESSION_SECRET") or ADMIN_TOKEN).encode("utf-8")
+STAFF_COOKIE_NAME = "smart_room_staff"
+STAFF_SESSION_SECONDS = 8 * 60 * 60
 staff_auth = HTTPBasic(auto_error=False)
 camera_auth = HTTPBearer(auto_error=False)
 
 app = FastAPI(title="SMART ROOM API", version="1.1")
+app.mount("/web/icons", StaticFiles(directory=WEB_DIR / "icons"), name="dashboard-icons")
 
 
 def _session_started_ts(value: str) -> float:
@@ -165,15 +171,57 @@ def _verify_qr_token(session_id: int, token: Optional[str]) -> bool:
     )
 
 
-def require_staff(credentials: Optional[HTTPBasicCredentials] = Depends(staff_auth)) -> None:
-    valid_user = credentials is not None and secrets.compare_digest(credentials.username, "teacher")
-    valid_password = credentials is not None and secrets.compare_digest(credentials.password, ADMIN_TOKEN)
-    if not (valid_user and valid_password):
+def _authenticate_staff(username: str, password: str) -> Optional[dict]:
+    if username == "teacher" and secrets.compare_digest(password.encode("utf-8"), TEACHER_PASSWORD.encode("utf-8")):
+        return {"username": username, "role": "teacher"}
+    return None
+
+
+def _encode_staff_session(identity: dict) -> str:
+    expires = int(time.time()) + STAFF_SESSION_SECONDS
+    payload = base64.urlsafe_b64encode(f"{identity['username']}|{expires}".encode()).rstrip(b"=").decode()
+    signature = hmac.new(SESSION_SIGNING_SECRET, payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{signature}"
+
+
+def _decode_staff_session(value: Optional[str]) -> Optional[dict]:
+    if not value or "." not in value:
+        return None
+    payload, signature = value.rsplit(".", 1)
+    expected = hmac.new(SESSION_SIGNING_SECRET, payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        return None
+    try:
+        padded = payload + "=" * (-len(payload) % 4)
+        username, expires_text = base64.urlsafe_b64decode(padded).decode().split("|", 1)
+        if int(expires_text) < int(time.time()):
+            return None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    # Passwords are intentionally not available from the signed cookie. Resolve
+    # the current role from the configured account names instead.
+    if username == "teacher":
+        return {"username": username, "role": "teacher"}
+    return None
+
+
+def require_staff(
+    request: Request,
+    credentials: Optional[HTTPBasicCredentials] = Depends(staff_auth),
+) -> dict:
+    identity = _decode_staff_session(request.cookies.get(STAFF_COOKIE_NAME))
+    if identity:
+        return identity
+    if credentials is not None:
+        identity = _authenticate_staff(credentials.username, credentials.password)
+        if identity:
+            return identity
         raise HTTPException(
             status_code=401,
-            detail="Cần đăng nhập giảng viên.",
+            detail="Tên đăng nhập hoặc mật khẩu không đúng.",
             headers={"WWW-Authenticate": "Basic realm=SmartRoom"},
         )
+    raise HTTPException(status_code=401, detail="Cần đăng nhập SMART ROOM.")
 
 
 def require_camera(credentials: Optional[HTTPAuthorizationCredentials] = Depends(camera_auth)) -> None:
@@ -245,6 +293,11 @@ class PublicUrlPayload(BaseModel):
     public_base_url: str = Field(default="", max_length=255)
 
 
+class LoginPayload(BaseModel):
+    username: str = Field(min_length=1, max_length=32)
+    password: str = Field(min_length=1, max_length=256)
+
+
 class PreflightRequest(BaseModel):
     student_id: str = Field(min_length=1, max_length=64)
     session_id: int
@@ -272,21 +325,27 @@ class ApproveStudentPayload(BaseModel):
     approve: bool = True
 
 
+class CreateStudentPayload(BaseModel):
+    student_id: str = Field(min_length=1, max_length=64)
+    full_name: str = Field(min_length=1, max_length=120)
+
+
 class UpdateStudentPayload(BaseModel):
     student_id: str = Field(min_length=1, max_length=64)
     full_name: str = Field(min_length=1, max_length=120)
+    profile_status: Optional[Literal["active", "pending"]] = None
 
 
 class ManualRequestPayload(BaseModel):
     student_id: str = Field(min_length=1, max_length=64)
     session_id: int
     token: str = Field(min_length=16, max_length=128)
-    reason: str = Field(default="Khong xac minh duoc khuon mat sau 3 lan thu", max_length=300)
+    reason: str = Field(default="Không xác minh được khuôn mặt sau 3 lần thử", max_length=300)
 
 
 class ResolveManualPayload(BaseModel):
     approve: bool
-    note: str = "GV duyet thu cong"
+    note: str = "Giảng viên duyệt thủ công"
 
 
 class NewSessionPayload(BaseModel):
@@ -331,13 +390,55 @@ class CameraEventPayload(BaseModel):
 
 
 # ----- Web Pages -----
-@app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_staff)])
+@app.get("/", response_class=HTMLResponse)
 def root_page():
-    return FileResponse(WEB_DIR / "dashboard.html")
+    return RedirectResponse("/dashboard", status_code=303)
 
 
-@app.get("/dashboard", response_class=HTMLResponse, dependencies=[Depends(require_staff)])
-def dashboard_page():
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    if _decode_staff_session(request.cookies.get(STAFF_COOKIE_NAME)):
+        return RedirectResponse("/dashboard", status_code=303)
+    return FileResponse(WEB_DIR / "login.html")
+
+
+@app.post("/api/login")
+def login_staff(payload: LoginPayload, request: Request, response: Response):
+    identity = _authenticate_staff(payload.username.strip(), payload.password)
+    if identity is None:
+        raise HTTPException(status_code=401, detail="Tên đăng nhập hoặc mật khẩu không đúng.")
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+    cf_visitor = request.headers.get("cf-visitor", "").lower()
+    secure_cookie = request.url.scheme == "https" or forwarded_proto == "https" or '"scheme":"https"' in cf_visitor
+    response.set_cookie(
+        STAFF_COOKIE_NAME,
+        _encode_staff_session(identity),
+        max_age=STAFF_SESSION_SECONDS,
+        httponly=True,
+        secure=secure_cookie,
+        samesite="lax",
+        path="/",
+    )
+    return {"ok": True, "username": identity["username"], "role": identity["role"]}
+
+
+@app.post("/api/logout")
+def logout_staff(response: Response):
+    response.delete_cookie(STAFF_COOKIE_NAME, path="/", httponly=True, samesite="lax")
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def current_staff(identity: dict = Depends(require_staff)):
+    return identity
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard_page(request: Request):
+    try:
+        require_staff(request, None)
+    except HTTPException:
+        return RedirectResponse("/login", status_code=303)
     return FileResponse(WEB_DIR / "dashboard.html")
 
 
@@ -515,9 +616,24 @@ def get_dashboard_data(request: Request):
 @app.post("/api/students/{student_id}/approve", dependencies=[Depends(require_staff)])
 def approve_student(student_id: str, payload: ApproveStudentPayload):
     new_status = "active" if payload.approve else "pending"
+    if payload.approve and db.get_student_embedding_count(student_id) == 0:
+        raise HTTPException(status_code=400, detail="Chưa có mẫu khuôn mặt để duyệt hồ sơ.")
     if not db.set_profile_status(student_id, new_status):
         raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên.")
     return {"ok": True, "student_id": student_id, "profile_status": new_status}
+
+
+@app.post("/api/students", dependencies=[Depends(require_staff)])
+def create_student(payload: CreateStudentPayload):
+    sid, name = payload.student_id.strip(), " ".join(payload.full_name.split())
+    if not sid or not name:
+        raise HTTPException(status_code=400, detail="MSSV và họ tên không được để trống.")
+    with state_lock:
+        if db.get_student(sid) is not None:
+            raise HTTPException(status_code=409, detail="MSSV đã có hồ sơ.")
+        db.upsert_student(sid, name, active_session["class_name"], profile_status="pending")
+    return {"ok": True, "student_id": sid, "full_name": name, "profile_status": "pending",
+            "message": "Đã tạo hồ sơ chờ duyệt. Sinh viên cần đăng ký khuôn mặt bằng QR."}
 
 
 @app.put("/api/students/{student_id}", dependencies=[Depends(require_staff)])
@@ -526,8 +642,10 @@ def update_student(student_id: str, payload: UpdateStudentPayload):
     name = payload.full_name.strip()
     if not name or not new_sid:
         raise HTTPException(status_code=400, detail="MSSV và họ tên không được để trống.")
+    if payload.profile_status == "active" and db.get_student_embedding_count(student_id) == 0:
+        raise HTTPException(status_code=400, detail="Chưa có mẫu khuôn mặt để duyệt hồ sơ.")
     try:
-        updated = db.update_student_profile(student_id, new_sid, name)
+        updated = db.update_student_profile(student_id, new_sid, name, payload.profile_status)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not updated:
@@ -543,7 +661,9 @@ def update_student(student_id: str, payload: UpdateStudentPayload):
             old_preview.replace(new_preview)
         if old_samples.is_dir():
             old_samples.replace(new_samples)
-    return {"ok": True, "student_id": new_sid, "full_name": name}
+    final_profile = db.get_student(new_sid)
+    return {"ok": True, "student_id": new_sid, "full_name": name,
+            "profile_status": final_profile["profile_status"] if final_profile else "pending"}
 
 
 @app.delete("/api/students/{student_id}", dependencies=[Depends(require_staff)])
@@ -554,6 +674,14 @@ def delete_student(student_id: str):
     preview = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
     if preview.is_file():
         preview.unlink(missing_ok=True)
+    samples = FACES_PREVIEW_DIR / safe_id
+    if samples.is_dir():
+        for sample in samples.glob("pose_*.jpg"):
+            sample.unlink(missing_ok=True)
+        try:
+            samples.rmdir()
+        except OSError:
+            pass
     return {"ok": True}
 
 
@@ -562,7 +690,7 @@ def export_csv():
     with state_lock:
         sid = active_session["id"]
         cname = active_session["class_name"]
-    path = db.export_session_csv(sid, cname)
+    path = db.export_session_csv(sid, cname, localized=True)
     if path is None or not path.exists():
         raise HTTPException(status_code=500, detail="Không xuất được file CSV")
     return FileResponse(str(path), filename=path.name, media_type="text/csv")
@@ -667,6 +795,15 @@ def _find_registered_face(embedding):
     return {"student_id": sid, "full_name": full_name, "similarity": similarity}
 
 
+def _is_enrollment_placeholder(student_id: str, full_name: str) -> bool:
+    student = db.get_student(student_id)
+    if not student or student.get("profile_status") != "pending":
+        return False
+    if db.get_student_embedding_count(student_id) != 0:
+        return False
+    return " ".join(student.get("full_name", "").split()).casefold() == " ".join(full_name.split()).casefold()
+
+
 @app.post("/api/enroll")
 def enroll_student(payload: EnrollRequest):
     t0 = time.monotonic()
@@ -676,10 +813,10 @@ def enroll_student(payload: EnrollRequest):
         raise HTTPException(status_code=400, detail="Thiếu MSSV hoặc Họ tên.")
     if not verify_mobile_request(payload.session_id, payload.token):
         raise HTTPException(status_code=403, detail="QR đã hết hạn hoặc thuộc buổi học khác.")
-    if db.get_student(sid) is not None:
+    existing_student = db.get_student(sid)
+    can_complete_placeholder = existing_student is not None and _is_enrollment_placeholder(sid, name)
+    if existing_student is not None and not can_complete_placeholder:
         raise HTTPException(status_code=409, detail="MSSV đã có hồ sơ; liên hệ giảng viên để cập nhật.")
-    if db.find_student_by_name(name) is not None:
-        raise HTTPException(status_code=409, detail="Họ tên này đã có hồ sơ đăng ký.")
     owner = (payload.session_id, sid, name, payload.token)
     with vision_lock:
         now = time.monotonic()
@@ -748,10 +885,9 @@ def enroll_student(payload: EnrollRequest):
     with state_lock:
         if not verify_mobile_request(payload.session_id, payload.token):
             raise HTTPException(status_code=403, detail="QR đã hết hạn trong lúc đăng ký.")
-        if db.get_student(sid) is not None:
+        existing_student = db.get_student(sid)
+        if existing_student is not None and not _is_enrollment_placeholder(sid, name):
             raise HTTPException(status_code=409, detail="MSSV vừa được đăng ký; hồ sơ không bị ghi đè.")
-        if db.find_student_by_name(name) is not None:
-            raise HTTPException(status_code=409, detail="Họ tên này vừa được đăng ký; hồ sơ không bị ghi đè.")
         duplicate = _find_registered_face(chosen[0][2])
         if duplicate is not None:
             raise HTTPException(
@@ -915,10 +1051,17 @@ def verify_checkin(payload: VerifyCheckinRequest):
     ears = [r["ear"] for r in matched_frames if r["ear"] is not None]
     yaws = [r["yaw"] for r in matched_frames if r["yaw"] is not None]
     yaw_delta = (max(yaws) - min(yaws)) if len(yaws) >= 2 else 0.0
-    blink_ok, blink_diag = verify_true_blink_sequence(ears)
+    live_ok, blink_diag = verify_checkin_liveness(ears, yaws)
     ear_delta = blink_diag["ear_delta"]
 
-    if not blink_ok:
+    if not live_ok:
+        if not blink_diag.get("head_turn_ok"):
+            liveness_message = "Hãy chớp mắt tự nhiên, quay đầu nhẹ sang một bên rồi nhìn lại giữa khung."
+        else:
+            liveness_message = (
+                f"Chưa phát hiện chớp mắt thật (EAR {blink_diag['ear_min']}->{blink_diag['ear_max']}, "
+                "cần nhắm rồi mở mắt rõ 1 lần)."
+            )
         return {
             "ok": False,
             "code": "LIVENESS_FAILED",
@@ -927,8 +1070,7 @@ def verify_checkin(payload: VerifyCheckinRequest):
             "yaw_delta": round(yaw_delta, 1),
             "elapsed_ms": elapsed_ms,
             "message": (
-                f"Chưa phát hiện chớp mắt thật (EAR {blink_diag['ear_min']}->{blink_diag['ear_max']}, "
-                f"cần nhắm rồi mở mắt rõ 1 lần; ảnh trên điện thoại sẽ bị từ chối)."
+                liveness_message
             ),
         }
 
@@ -947,7 +1089,7 @@ def verify_checkin(payload: VerifyCheckinRequest):
         "ear_delta": round(ear_delta, 3),
         "yaw_delta": round(yaw_delta, 1),
         "elapsed_ms": elapsed_ms,
-        "message": f"Điểm danh thành công: {student['full_name']} ({sid}) — {att_status}!",
+        "message": f"Điểm danh thành công: {student['full_name']} ({sid}) — {'Đi muộn' if att_status == 'Di muon' else 'Có mặt'}!",
     }
 
 
@@ -999,7 +1141,7 @@ def push_camera_observation(payload: CameraObservationPayload):
         if not active_session.get("is_open", True):
             raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
         if payload.session_id != active_session["id"]:
-            raise HTTPException(status_code=409, detail="Buoi hoc da thay doi. Hay dong bo lai camera.")
+            raise HTTPException(status_code=409, detail="Buổi học đã thay đổi. Hãy đồng bộ lại camera.")
         classroom_observation.update(
             {
                 "updated_at": time.time(),
@@ -1034,11 +1176,11 @@ def push_camera_event(payload: CameraEventPayload):
             raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
         session_id = active_session["id"]
         if payload.session_id != session_id:
-            raise HTTPException(status_code=409, detail="Su kien thuoc buoi hoc cu.")
+            raise HTTPException(status_code=409, detail="Sự kiện thuộc buổi học cũ.")
         if payload.student_id is not None:
             student = db.get_student(payload.student_id)
             if student is None or student.get("class_name", "").strip() != active_session["class_name"]:
-                raise HTTPException(status_code=409, detail="Sinh vien khong thuoc lop dang mo.")
+                raise HTTPException(status_code=409, detail="Sinh viên không thuộc lớp đang mở.")
         db.log_behavior_event(
             session_id=session_id,
             event_type=payload.event_type,
@@ -1062,7 +1204,7 @@ def push_camera_checkin(payload: CameraCheckinPayload):
         if not active_session.get("is_open", True):
             raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
         if payload.session_id != session_id:
-            raise HTTPException(status_code=409, detail="Buoi hoc da thay doi.")
+            raise HTTPException(status_code=409, detail="Buổi học đã thay đổi.")
         if student.get("class_name", "").strip() != active_session["class_name"]:
             return {"ok": False, "code": "WRONG_CLASS"}
         elapsed_min = (time.time() - active_session["started_ts"]) / 60.0
@@ -1080,7 +1222,10 @@ if __name__ == "__main__":
     print(f"[SMART ROOM SERVER] Dashboard: http://localhost:{port}/dashboard")
     print(f"[SMART ROOM SERVER] Check-in:  http://localhost:{port}/checkin")
     if not os.environ.get("SMART_ROOM_ADMIN_TOKEN") and not COMMON_API_TOKEN:
-        print(f"[SMART ROOM SERVER] Dashboard login: teacher / {ADMIN_TOKEN}")
+        if os.environ.get("SMART_ROOM_TEACHER_PASSWORD"):
+            print("[SMART ROOM SERVER] Teacher login password is configured by SMART_ROOM_TEACHER_PASSWORD.")
+        else:
+            print(f"[SMART ROOM SERVER] Temporary teacher login password: {ADMIN_TOKEN}")
     if not os.environ.get("SMART_ROOM_CAMERA_TOKEN") and not COMMON_API_TOKEN:
         print(f"[SMART ROOM SERVER] Camera token for SMART_ROOM_CAMERA_TOKEN: {CAMERA_TOKEN}")
     uvicorn.run(app, host="127.0.0.1", port=port)

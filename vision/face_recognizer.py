@@ -102,7 +102,7 @@ class FaceRecognitionEngine:
     ) -> Tuple[Optional[str], str, float]:
         """So khớp vector 128D bằng Cosine Similarity với toàn bộ sinh viên đã đăng ký."""
         if not gallery:
-            return None, "Chua dang ky", 0.0
+            return None, "Chưa đăng ký", 0.0
 
         query = np.asarray(embedding, dtype=np.float32).reshape(1, -1)
         best_sid: Optional[str] = None

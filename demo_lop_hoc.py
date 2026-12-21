@@ -639,6 +639,18 @@ def draw_mode_button(frame, label, button_rects, action_name, x2_offset):
     button_rects[action_name] = (x1, y1, x2, y2)
 
 
+def map_mouse_to_frame(x, y, window_width, window_height, frame_width, frame_height):
+    """Map HighGUI mouse coordinates (window-relative) into source-frame space."""
+    if window_width <= 0 or window_height <= 0:
+        return None
+    frame_x = int(x * frame_width / window_width)
+    frame_y = int(y * frame_height / window_height)
+    return (
+        max(0, min(frame_width - 1, frame_x)),
+        max(0, min(frame_height - 1, frame_y)),
+    )
+
+
 def save_session(stats, started_at, duration_seconds, output_path=None):
     path = Path(output_path or (Path(__file__).resolve().parent / "outputs" / "classroom_count_stats.csv"))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -781,13 +793,16 @@ def main():
     def mouse_callback(event, x, y, _flags, _param):
         if event != cv2.EVENT_LBUTTONDOWN:
             return
-        window_x, window_y, window_width, window_height = cv2.getWindowImageRect(
+        _window_x, _window_y, window_width, window_height = cv2.getWindowImageRect(
             WINDOW_NAME
         )
-        if window_width <= 0 or window_height <= 0:
+        point = map_mouse_to_frame(
+            x, y, window_width, window_height,
+            display_shape["width"], display_shape["height"],
+        )
+        if point is None:
             return
-        frame_x = int((x - window_x) * display_shape["width"] / window_width)
-        frame_y = int((y - window_y) * display_shape["height"] / window_height)
+        frame_x, frame_y = point
         for action_name, (x1, y1, x2, y2) in button_rects.items():
             if x1 <= frame_x <= x2 and y1 <= frame_y <= y2:
                 pending_action["value"] = action_name

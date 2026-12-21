@@ -42,6 +42,18 @@ class CheckinUiSessionTests(unittest.TestCase):
         self.assertIn("if (!cameraReady || !sessionValid) return;", self.script)
         self.assertIn("if (!sessionValid) {", self.script[self.script.index("async function requestManualApproval"):])
 
+    def test_current_prompt_and_wait_indicator(self):
+        html = Path("web/checkin.html").read_text(encoding="utf-8")
+        self.assertNotIn('id="enrollStepper"', html)
+        self.assertNotIn('id="authGuide"', html)
+        self.assertIn('steps[step]', self.script)
+        self.assertIn('if (accepted) return;', self.script)
+        prompts = ["Chớp mắt một lần", "Quay nhẹ đầu", "Nhìn thẳng trở lại",
+                   'loader.classList.remove("hidden")', 'fetch("/api/checkin/verify"',
+                   'loader.classList.add("hidden")']
+        positions = [self.script.index(value) for value in prompts]
+        self.assertEqual(positions, sorted(positions))
+
 
 if __name__ == "__main__":
     unittest.main()

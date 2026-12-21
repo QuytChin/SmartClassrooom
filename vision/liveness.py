@@ -24,6 +24,8 @@ import numpy as np
 BLINK_MIN_OPEN_EAR = 0.225
 BLINK_MAX_CLOSED_EAR = 0.205
 BLINK_MIN_DELTA_EAR = 0.060
+CHECKIN_MIN_TURN_DEGREES = 8.0
+CHECKIN_RETURN_TOLERANCE_DEGREES = 9.0
 
 
 def check_eye_sequence(records):
@@ -106,6 +108,26 @@ def verify_true_blink_sequence(ears: List[float]) -> Tuple[bool, dict]:
     }
 
 
+def verify_checkin_liveness(ears: List[float], yaws: List[float]) -> Tuple[bool, dict]:
+    """Require a real blink plus a brief turn away and return to center.
+
+    The extra head movement makes a blink-only replay insufficient. This is a
+    lightweight active liveness check; screen-edge detection remains a separate
+    signal in the request handler.
+    """
+    blink_ok, blink_diag = verify_true_blink_sequence(ears)
+    valid_yaws = [float(y) for y in yaws if y is not None and math.isfinite(float(y))]
+    yaw_delta = max(valid_yaws) - min(valid_yaws) if len(valid_yaws) >= 4 else 0.0
+    turned_and_returned = False
+    if len(valid_yaws) >= 6:
+        baseline = median(valid_yaws[:3])
+        peak = max(abs(y - baseline) for y in valid_yaws[3:-2])
+        ending = median(valid_yaws[-2:])
+        turned_and_returned = peak >= CHECKIN_MIN_TURN_DEGREES and abs(ending - baseline) <= CHECKIN_RETURN_TOLERANCE_DEGREES
+    diag = {**blink_diag, "yaw_delta": round(yaw_delta, 1), "head_turn_ok": turned_and_returned}
+    return blink_ok and turned_and_returned, diag
+
+
 def detect_phone_screen_bezel(
     bgr_frame: np.ndarray,
     face_box: Tuple[int, int, int, int],
@@ -158,7 +180,7 @@ def detect_phone_screen_bezel(
                 rect_extent = area / max(float(bw * bh), 1.0)
                 aspect = max(bw, bh) / max(min(bw, bh), 1)
                 if rect_extent >= 0.78 and 1.15 <= aspect <= 2.6:
-                    return True, "KHUNG MAN HINH / ANH"
+                    return True, "KHUNG MÀN HÌNH / ẢNH"
 
     min_v_len = int(fh * 0.85)
     min_h_len = int(fw * 0.75)
@@ -185,7 +207,7 @@ def detect_phone_screen_bezel(
                     horiz_lines += 1
 
         if left_lines >= 1 and right_lines >= 1 and horiz_lines >= 1:
-            return True, "VIEN DIEN THOAI (HOUGH)"
+            return True, "VIỀN ĐIỆN THOẠI (HOUGH)"
 
     return False, ""
 
@@ -255,7 +277,7 @@ class ClassroomLivenessTracker:
             spoof_reason = ""
             if st["bezel_hits"] >= 3 and not st["live_confirmed"]:
                 is_spoof = True
-                spoof_reason = "GIA MAO: MAN HINH DT"
+                spoof_reason = "GIẢ MẠO: MÀN HÌNH ĐIỆN THOẠI"
             elif (
                 not st["live_confirmed"]
                 and fh >= 80
@@ -265,7 +287,7 @@ class ClassroomLivenessTracker:
                 and (max(st["ears"]) - min(st["ears"])) < 0.022
             ):
                 is_spoof = True
-                spoof_reason = "NGHI ANH TINH (KHONG CHOP MAT)"
+                spoof_reason = "NGHI ẢNH TĨNH (KHÔNG CHỚP MẮT)"
 
             can_trust_identity = (not is_spoof) and st["live_confirmed"]
 

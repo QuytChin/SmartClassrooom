@@ -103,13 +103,13 @@ class ClassroomSync:
             self._events.put_nowait(payload)
         except OverflowError:
             with self._lock:
-                self._error = "Hang doi su kien day; mot su kien chua duoc gui"
+                self._error = "Hàng đợi sự kiện đầy, một sự kiện chưa được gửi"
         except queue.Full:
             with self._lock:
-                self._error = "Hang doi su kien day; mot su kien chua duoc gui"
+                self._error = "Hàng đợi sự kiện đầy, một sự kiện chưa được gửi"
         except Exception as error:
             with self._lock:
-                self._error = f"Khong luu duoc event vao outbox: {error}"
+                self._error = f"Không lưu được sự kiện vào hàng đợi: {error}"
 
     def checkin(self, payload):
         try:
@@ -121,13 +121,13 @@ class ClassroomSync:
             self._checkins.put_nowait(payload)
         except OverflowError:
             with self._lock:
-                self._error = "Hang doi diem danh day; mot yeu cau chua duoc gui"
+                self._error = "Hàng đợi điểm danh đầy, một yêu cầu chưa được gửi"
         except queue.Full:
             with self._lock:
-                self._error = "Hang doi diem danh day; mot yeu cau chua duoc gui"
+                self._error = "Hàng đợi điểm danh đầy, một yêu cầu chưa được gửi"
         except Exception as error:
             with self._lock:
-                self._error = f"Khong luu duoc diem danh vao outbox: {error}"
+                self._error = f"Không lưu được điểm danh vào hàng đợi: {error}"
 
     def _send_pending(self, queue_name, pending_name, path):
         pending = getattr(self, pending_name)
@@ -155,7 +155,7 @@ class ClassroomSync:
                 self._pending_retry_attempts[pending_name] = 0
                 if error.code != 409:  # Expected when a session changed while the item was queued.
                     with self._lock:
-                        self._error = f"Server tu choi {path}: HTTP {error.code}"
+                        self._error = f"Máy chủ từ chối {path}: HTTP {error.code}"
                 return
             self._defer_pending(pending_name)
             raise
@@ -176,7 +176,7 @@ class ClassroomSync:
             self._outbox_db.delete_camera_message(kind, payload)
         except Exception as error:
             with self._lock:
-                self._error = f"Loi xoa item outbox da gui: {error}"
+                self._error = f"Lỗi xóa mục đã gửi: {error}"
 
     def _defer_pending(self, pending_name):
         attempts = self._pending_retry_attempts[pending_name] + 1
@@ -193,7 +193,7 @@ class ClassroomSync:
                     state = self._request("/api/camera/state")
                     with self._lock:
                         self._state = state
-                        if self._error.startswith("Loi dong bo camera:"):
+                        if self._error.startswith("Lỗi đồng bộ camera:"):
                             self._error = ""
                 with self._lock:
                     observation = self._observation
@@ -208,7 +208,7 @@ class ClassroomSync:
                     if isinstance(error, urllib.error.HTTPError) else str(error)
                 )
                 with self._lock:
-                    self._error = f"Loi dong bo camera: {message}"
+                    self._error = f"Lỗi đồng bộ camera: {message}"
                 print(f"[CAMERA SYNC] {message}")
             self._stop.wait(0.1)
 

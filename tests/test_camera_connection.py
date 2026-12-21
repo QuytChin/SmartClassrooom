@@ -23,13 +23,29 @@ class CameraReadMonitorTests(unittest.TestCase):
         self.assertFalse(reconnect_due(now=11.9, last_attempt=10.0, interval=2.0))
         self.assertTrue(reconnect_due(now=12.0, last_attempt=10.0, interval=2.0))
 
-    def test_smart_room_retries_camo_and_does_not_retry_over_user_image(self):
+    def test_smart_room_retries_camo_without_interrupting_captured_scan(self):
         source = Path("smart_room.py").read_text(encoding="utf-8")
         self.assertIn("camera is None and camera_retry_enabled", source)
         self.assertIn("open_camera(camera_index)", source)
         self.assertIn("CAMERA_RESCAN_INTERVAL_SECONDS", source)
-        image_action = source[source.index('elif action == "open_image":'):]
-        self.assertIn("camera_retry_enabled = False", image_action)
+        scan_action_start = source.index('if action == "capture_scan" and mode == "camera"')
+        scan_action_end = source.index('elif action == "camera":', scan_action_start)
+        scan_action = source[scan_action_start:scan_action_end]
+        self.assertIn('mode = "image"', scan_action)
+        self.assertNotIn("camera.release()", scan_action)
+
+    def test_camera_window_offers_debug_and_hides_attendance_roster(self):
+        source = Path("smart_room.py").read_text(encoding="utf-8")
+        self.assertIn('("debug", "TẮT DEBUG" if debug_mode else "DEBUG")', source)
+        self.assertNotIn("DIEM DANH HOM NAY", source)
+        self.assertIn("D DEBUG", source)
+        self.assertIn("cv2.imshow(DEBUG_WINDOW_NAME, panel)", source)
+
+    def test_camera_requests_thirty_fps(self):
+        source = Path("smart_room.py").read_text(encoding="utf-8")
+        config = Path("config.py").read_text(encoding="utf-8")
+        self.assertIn("cap.set(cv2.CAP_PROP_FPS, CAMERA_FPS)", source)
+        self.assertIn("CAMERA_FPS = 30", config)
 
 
 if __name__ == "__main__":

@@ -108,6 +108,11 @@ class AttendanceDatabaseTests(unittest.TestCase):
                 rows = list(csv.DictReader(stream))
             self.assertEqual(rows[0]["nguon_diem_danh"], "classroom_cam")
             self.assertEqual(rows[0]["ghi_chu"], "Camera verified")
+            report = db.export_session_csv(sid, "TEST_CLASS", root / "vi", localized=True)
+            with report.open("r", encoding="utf-8-sig", newline="") as stream:
+                row = next(csv.DictReader(stream))
+            self.assertEqual(row["Nguồn điểm danh"], "Camera lớp")
+            self.assertEqual(row["Ghi chú"], "Camera verified")
 
     def test_behavior_event_id_makes_retry_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:

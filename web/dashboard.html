@@ -3,34 +3,52 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:,">
   <title>SMART ROOM — Dashboard Giảng Viên</title>
   <style>
-    :root { color-scheme: light; --ink:#172b4d; --muted:#64748b; --line:#e2e8f0; --paper:#fff; --canvas:#f3f6fb; --blue:#2563eb; --blue-dark:#1d4ed8; --green:#047857; --amber:#a16207; --red:#b91c1c; --shadow:0 12px 32px rgba(23,43,77,.06); }
+    :root { color-scheme: light; --ink:#18342a; --muted:#64776d; --line:#dce8df; --paper:#fff; --canvas:#f4f7f4; --blue:#166534; --blue-dark:#14532d; --green:#15803d; --green-dark:#14532d; --amber:#a16207; --red:#b91c1c; --shadow:0 10px 28px rgba(24,52,42,.055); }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--canvas); color:var(--ink); font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
     button,input { font:inherit; }
-    button:focus-visible,a:focus-visible,input:focus-visible { outline:3px solid #93c5fd; outline-offset:2px; }
-    .app-shell { max-width:1440px; margin:0 auto; padding:24px clamp(16px,3vw,42px) 48px; }
+    button:focus-visible,a:focus-visible,input:focus-visible { outline:3px solid #86efac; outline-offset:2px; }
+    .dashboard-layout { min-height:100vh; display:grid; grid-template-columns:248px minmax(0,1fr); }
+    .sidebar { position:sticky; top:0; height:100vh; display:flex; flex-direction:column; padding:22px 16px; background:#fff; border-right:1px solid var(--line); }
+    .sidebar-brand { display:flex; align-items:center; gap:11px; padding:5px 8px 24px; color:var(--ink); text-decoration:none; }
+    .sidebar-nav { display:grid; gap:5px; }
+    .sidebar-nav a { display:flex; align-items:center; gap:12px; min-height:44px; padding:10px 12px; border-radius:11px; color:#53675c; text-decoration:none; font-weight:650; }
+    .sidebar-nav a:hover,.sidebar-nav a.active { background:#eaf4ed; color:var(--green-dark); }
+    .nav-icon { display:grid; place-items:center; width:23px; flex:none; }
+    .nav-icon svg { display:block; width:20px; height:20px; }
+    .sidebar-bottom { margin-top:auto; padding-top:16px; border-top:1px solid var(--line); }
+    .staff-chip { display:flex; align-items:center; gap:10px; padding:9px; margin-bottom:8px; }
+    .staff-avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; background:#eaf4ed; color:var(--green-dark); font-weight:800; }
+    .staff-name { font-size:12px; font-weight:750; }.staff-role { color:var(--muted); font-size:11px; }
+    .app-shell { width:100%; max-width:1600px; margin:0 auto; padding:22px clamp(16px,2.5vw,36px) 48px; }
     .header { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:18px 22px; background:var(--paper); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow); }
     .brand { display:flex; align-items:center; gap:13px; min-width:0; }
-    .brand-mark { display:grid; place-items:center; width:46px; height:46px; border-radius:14px; color:#fff; font-weight:800; letter-spacing:-.06em; background:linear-gradient(145deg,#2563eb,#0f766e); }
+    .brand-mark { display:grid; place-items:center; width:46px; height:46px; border-radius:14px; color:#fff; font-weight:800; letter-spacing:-.06em; background:linear-gradient(145deg,#166534,#064e3b); box-shadow:0 5px 14px rgba(20,83,45,.2); }
     .title { color:var(--ink); font-size:20px; line-height:1.15; font-weight:800; letter-spacing:-.03em; }
     .session-line { display:flex; align-items:center; gap:8px; margin-top:5px; color:var(--muted); font-size:13px; }
     .session-dot { width:8px; height:8px; border-radius:50%; background:#94a3b8; }
     .session-dot.on { background:#10b981; box-shadow:0 0 0 4px #d1fae5; }.session-dot.off { background:#f59e0b; box-shadow:0 0 0 4px #fef3c7; }
     .actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
-    .btn { min-height:38px; padding:8px 13px; border:1px solid transparent; border-radius:10px; font-size:13px; font-weight:700; cursor:pointer; transition:background .15s,border-color .15s,transform .15s; }
+    .btn { min-height:40px; padding:8px 14px; border:1px solid transparent; border-radius:10px; font-size:13px; font-weight:700; cursor:pointer; transition:background .15s,border-color .15s,box-shadow .15s,transform .15s; }
     .btn:hover { transform:translateY(-1px); }
     .btn:disabled { cursor:not-allowed; opacity:.55; transform:none; }
     .btn-sm { min-height:32px; padding:5px 10px; font-size:12px; }
-    .btn-blue { background:var(--blue); color:#fff; }
-    .btn-blue:hover { background:var(--blue-dark); }
-    .btn-green { background:#e8f7f0; color:var(--green); border-color:#c8ecdc; }
-    .btn-red { background:#fff1f2; color:var(--red); border-color:#ffe0e4; }
-    .btn-quiet { background:#f8fafc; color:#334155; border-color:var(--line); }
-    .main-nav { display:flex; gap:6px; margin:18px 0; padding:5px; width:max-content; max-width:100%; overflow-x:auto; background:#e9eef6; border-radius:12px; }
-    .main-nav a { padding:8px 12px; color:#475569; border-radius:9px; text-decoration:none; white-space:nowrap; font-size:13px; font-weight:650; }
-    .main-nav a:hover { color:var(--blue-dark); background:#fff; }
+    .btn-blue { background:linear-gradient(135deg,#166534,#14532d); color:#fff; box-shadow:0 3px 9px rgba(20,83,45,.18); }
+    .btn-blue:hover { background:#14532d; box-shadow:0 5px 13px rgba(20,83,45,.24); }
+    .btn-green { background:#16803c; color:#fff; border-color:#147536; box-shadow:0 3px 9px rgba(22,128,60,.16); }
+    .btn-green:hover { background:#116b32; border-color:#0f612d; box-shadow:0 5px 13px rgba(22,128,60,.22); }
+    .btn-outline-green { background:#fff; color:#14532d; border-color:#72a27c; }
+    .btn-outline-green:hover { background:#eff8f0; border-color:#3e8050; }
+    .btn-red { background:#fff; color:#b42332; border-color:#e04b55; }
+    .btn-red:hover { background:#b42332; color:#fff; border-color:#b42332; box-shadow:0 4px 10px rgba(180,35,50,.17); }
+    .btn-quiet { background:#fff; color:#42564a; border-color:#bdcfc2; }
+    .btn-quiet:hover { background:#f1f7f2; border-color:#9ab6a1; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:16px; }
+    .topbar h1 { margin:0; font-size:21px; letter-spacing:-.025em; }
+    .topbar-tools { display:flex; align-items:center; gap:8px; }
     .connection-status,.action-status { display:none; margin:0 0 14px; padding:11px 14px; border:1px solid #fecaca; border-radius:12px; background:#fff1f2; color:#991b1b; font-size:13px; }
     .action-status { border-color:#a7f3d0; background:#ecfdf5; color:#065f46; }
     .action-status.error { border-color:#fecaca; background:#fff1f2; color:#991b1b; }
@@ -72,6 +90,12 @@
     .table-wrap { width:100%; overflow-x:auto; border:1px solid var(--line); border-radius:11px; }
     table { width:100%; border-collapse:collapse; font-size:12px; }
     th,td { min-width:80px; padding:10px 11px; border-bottom:1px solid #edf1f6; text-align:left; vertical-align:middle; }
+    .student-table { table-layout:fixed; }
+    .student-table th,.student-table td { min-width:0; }
+    .student-table col:nth-child(1) { width:17%; }.student-table col:nth-child(2) { width:15%; }.student-table col:nth-child(3) { width:21%; }.student-table col:nth-child(4) { width:12%; }.student-table col:nth-child(5) { width:17%; }.student-table col:nth-child(6) { width:18%; }
+    .student-table th:nth-child(5),.student-table td:nth-child(5) { text-align:center; }
+    .student-table th:last-child,.student-table td:last-child { text-align:right; }
+    .student-actions { display:flex; justify-content:flex-end; align-items:center; gap:6px; flex-wrap:wrap; }
     th { color:#64748b; background:#f8fafc; font-size:11px; font-weight:750; white-space:nowrap; }
     tbody tr:last-child td { border-bottom:0; }
     tbody tr:hover { background:#fbfdff; }
@@ -79,36 +103,144 @@
     .req-item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid #edf1f6; }
     .req-item:last-child { border-bottom:0; }
     .empty-state { padding:20px 12px; text-align:center; color:var(--muted); }
-    @media (max-width:980px) { .header { align-items:flex-start; flex-direction:column; }.actions { justify-content:flex-start; }.grid { grid-template-columns:minmax(0,1fr); }.side-column { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; }.qr-card { grid-row:span 2; } }
-    @media (max-width:680px) { .app-shell { padding:12px 12px 32px; }.header { padding:15px; border-radius:14px; }.title { font-size:18px; }.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }.actions .btn { width:100%; }.main-nav { width:100%; }.kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }.kpi { min-height:92px; padding:13px; }.kpi-val { font-size:23px; }.side-column { display:block; }.card { padding:14px; border-radius:13px; }.card-head { flex-wrap:wrap; }.search-input { width:100%; }.qr-box { width:min(100%,220px); } }
+    .student-summary { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 13px; }
+    .summary-chip { padding:6px 10px; border:1px solid var(--line); border-radius:999px; color:#50655a; background:#f8fbf8; font-size:11px; font-weight:700; }
+    .summary-chip strong { color:var(--ink); }
+    dialog { width:min(520px,calc(100vw - 28px)); padding:0; border:1px solid var(--line); border-radius:18px; color:var(--ink); box-shadow:0 24px 90px rgba(15,35,25,.24); }
+    dialog::backdrop { background:rgba(15,31,23,.42); backdrop-filter:blur(2px); }
+    .dialog-content { padding:22px; }.dialog-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:17px; }.dialog-head h2 { margin:0; font-size:19px; }.dialog-close { min-width:34px; min-height:34px; padding:0; border:1px solid var(--line); border-radius:9px; background:#fff; color:var(--muted); cursor:pointer; }
+    .field { margin:13px 0; }.field label { display:block; margin:0 0 5px; font-size:12px; font-weight:750; }.field input,.field select { width:100%; min-height:42px; padding:8px 10px; border:1px solid #cbd8ce; border-radius:9px; background:#fff; color:var(--ink); font:inherit; }.field input:focus,.field select:focus { outline:3px solid #d9f0e1; border-color:#4d9d70; }.field-error { min-height:0; margin-top:3px; color:#a12e2b; font-size:11px; }.field.invalid input,.field.invalid select { border-color:#d66b63; }.face-field { display:flex; align-items:center; gap:12px; padding:10px; border:1px solid var(--line); border-radius:11px; background:#f8fbf8; }.face-field img { width:58px; height:58px; object-fit:cover; border-radius:10px; }.face-field small { display:block; color:var(--muted); }.dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:21px; }.dialog-note { margin:4px 0 0; color:var(--muted); font-size:11px; }.confirm-copy { color:#52665a; }
+    @media (max-width:980px) { .dashboard-layout { grid-template-columns:1fr; }.sidebar { z-index:5; position:sticky; height:auto; padding:10px 14px; border-right:0; border-bottom:1px solid var(--line); }.sidebar-brand { padding:3px 5px 10px; }.sidebar-brand .brand-mark { width:36px;height:36px;border-radius:11px; }.sidebar-nav { display:flex; gap:4px; overflow-x:auto; }.sidebar-nav a { min-height:38px; white-space:nowrap; }.sidebar-bottom { display:none; }.app-shell { max-width:none; padding-top:14px; }.grid { grid-template-columns:minmax(0,1fr); }.side-column { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; }.qr-card { grid-row:span 2; } }
+    .app-shell[data-page="overview"] #dashboardContent { grid-template-columns:minmax(280px,340px) minmax(0,1fr); gap:16px; align-items:start; }
+    .app-shell[data-page="overview"] .side-column { display:block; }
+    .app-shell[data-page="overview"] .dashboard-right { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
+    .dashboard-right-bottom { min-width:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 16px; align-items:start; }
+    .app-shell[data-page="overview"] #attendance { display:block; }
+    .settings-card { display:none; }
+    .app-shell[data-page="overview"] #students,.app-shell[data-page="overview"] #observations { display:none; }
+    .app-shell[data-page="attendance"] .kpis,.app-shell[data-page="attendance"] .side-column,.app-shell[data-page="attendance"] .dashboard-right-bottom,.app-shell[data-page="attendance"] #students,.app-shell[data-page="attendance"] #observations { display:none; }
+    .app-shell[data-page="students"] .kpis,.app-shell[data-page="students"] .side-column,.app-shell[data-page="students"] .dashboard-right-bottom,.app-shell[data-page="students"] #attendance,.app-shell[data-page="students"] #observations { display:none; }
+    .app-shell[data-page="observations"] .kpis,.app-shell[data-page="observations"] .side-column,.app-shell[data-page="observations"] .dashboard-right-bottom,.app-shell[data-page="observations"] #attendance,.app-shell[data-page="observations"] #students { display:none; }
+    .app-shell[data-page="settings"] .kpis,.app-shell[data-page="settings"] .side-column,.app-shell[data-page="settings"] .dashboard-right-bottom,.app-shell[data-page="settings"] #attendance,.app-shell[data-page="settings"] #students,.app-shell[data-page="settings"] #observations { display:none; }
+    .app-shell[data-page="settings"] .grid { display:block; }
+    .app-shell[data-page="settings"] .settings-card { display:block; }
+    .settings-label { display:block; margin-bottom:6px; color:var(--ink); font-size:12px; font-weight:700; }
+    .settings-help { margin:10px 0 0; color:var(--muted); font-size:12px; }
+    .app-shell[data-page="attendance"] .grid,.app-shell[data-page="students"] .grid,.app-shell[data-page="observations"] .grid { display:block; }
+    @media (max-width:980px) {
+      .dashboard-layout { grid-template-columns:1fr; }.sidebar { z-index:5; position:sticky; height:auto; padding:10px 14px; border-right:0; border-bottom:1px solid var(--line); }.sidebar-brand { padding:3px 5px 10px; }.sidebar-brand .brand-mark { width:36px;height:36px;border-radius:11px; }.sidebar-nav { display:flex; gap:4px; overflow-x:auto; }.sidebar-nav a { min-height:38px; white-space:nowrap; }.sidebar-bottom { display:none; }.app-shell { max-width:none; padding-top:14px; }
+      .app-shell[data-page="overview"] #dashboardContent { grid-template-columns:minmax(250px,320px) minmax(0,1fr); }
+    }
+    @media (max-width:680px) {
+      .app-shell { padding:12px 12px 32px; }.topbar { align-items:flex-start; flex-direction:column; }.topbar-tools { width:100%; }.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }.actions .btn { width:100%; }.kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }.kpi { min-height:92px; padding:13px; }.kpi-val { font-size:23px; }.side-column,.dashboard-right-bottom { display:block; }.card { padding:14px; border-radius:13px; }.card-head { flex-wrap:wrap; }.search-input { width:100%; }.qr-box { width:min(100%,220px); }.sidebar-nav a { padding:8px 9px; font-size:11px; }.dialog-content { padding:17px; }
+      .app-shell[data-page="overview"] #dashboardContent { grid-template-columns:minmax(0,1fr); }
+    }
     @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition:none!important; } }
   </style>
 </head>
 <body>
-  <main class="app-shell">
-  <div class="header">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">SR</div>
-      <div>
-      <div class="title">SMART ROOM — Dashboard Giảng Viên</div>
-      <div class="session-line"><span class="session-dot" id="sessionDot" aria-hidden="true"></span><span id="sessionInfo">Đang tải thông tin buổi học...</span></div>
-      </div>
-    </div>
-    <div class="actions">
-      <button class="btn btn-blue" onclick="openCheckinKiosk()">Mở trang Check-in Kiosk</button>
-      <button class="btn btn-green" onclick="window.location='/api/export'">Xuất CSV</button>
-      <button class="btn btn-green" onclick="window.location='/api/export/summary.json'">Xuất JSON tổng hợp</button>
+  <div class="dashboard-layout">
+  <aside class="sidebar" aria-label="Điều hướng chính">
+    <a class="sidebar-brand" href="#overview"><div class="brand-mark" aria-hidden="true">SR</div><div><div class="title">SMART ROOM</div><div class="muted">Quản lý lớp học</div></div></a>
+    <nav class="sidebar-nav">
+      <a class="active" href="#overview" data-page="overview"><span class="nav-icon" aria-hidden="true"><svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="7" height="9" x="3" y="3" rx="1" />
+  <rect width="7" height="5" x="14" y="3" rx="1" />
+  <rect width="7" height="9" x="14" y="12" rx="1" />
+  <rect width="7" height="5" x="3" y="16" rx="1" />
+</svg></span>Tổng quan</a>
+      <a href="#attendance" data-page="attendance"><span class="nav-icon" aria-hidden="true"><svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M19 3H5" />
+  <path d="M21 13V5" />
+  <path d="M21 5a2 2 0 0 0-2-2" />
+  <path d="M3 19a2 2 0 0 0 2 2" />
+  <path d="M3 5v14" />
+  <path d="M5 3a2 2 0 0 0-2 2" />
+  <path d="m16 19 2 2 4-4" />
+  <path d="M16 2v3" />
+  <path d="M3 9h18" />
+  <path d="M5 21h7.5" />
+  <path d="M8 2v3" />
+</svg></span>Điểm danh</a>
+      <a href="#students" data-page="students"><span class="nav-icon" aria-hidden="true"><svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M18 21a8 8 0 0 0-16 0" />
+  <circle cx="10" cy="8" r="5" />
+  <path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3" />
+</svg></span>Hồ sơ sinh viên</a>
+      <a href="#observations" data-page="observations"><span class="nav-icon" aria-hidden="true"><svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="m9 10 2 2 4-4" />
+  <rect width="20" height="14" x="2" y="3" rx="2" />
+  <path d="M12 17v4" />
+  <path d="M8 21h8" />
+</svg></span>Quan sát lớp</a>
+      <a href="#settings" data-page="settings"><span class="nav-icon" aria-hidden="true"><svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+  <circle cx="12" cy="12" r="3" />
+</svg></span>Cài đặt</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="staff-chip"><div class="staff-avatar" id="staffAvatar">T</div><div><div class="staff-name" id="staffName">Giảng viên</div><div class="staff-role" id="staffRole">Đang xác thực</div></div></div><button class="btn btn-quiet" style="width:100%" onclick="logout()">Đăng xuất</button></div>
+  </aside>
+  <main class="app-shell" id="appShell" data-page="overview">
+  <div class="topbar">
+    <div><h1 id="pageTitle">Tổng quan lớp học</h1><div class="session-line"><span class="session-dot" id="sessionDot" aria-hidden="true"></span><span id="sessionInfo">Đang tải thông tin buổi học...</span></div></div>
+    <div class="topbar-tools">
+      <button class="btn btn-blue" onclick="openCheckinKiosk()">Mở Check-in Kiosk</button>
+      <button class="btn btn-green" onclick="downloadExport('/api/export','diem-danh.csv')">Xuất CSV</button>
+      <button class="btn btn-green" onclick="downloadExport('/api/export/summary.json','tong-hop.json')">Xuất JSON</button>
       <button class="btn btn-red" onclick="closeSession()">Đóng buổi</button>
       <button class="btn btn-blue" onclick="openNewSession()">Mở buổi mới</button>
     </div>
   </div>
-
-  <nav class="main-nav" aria-label="Điều hướng dashboard">
-    <a href="#overview">Tổng quan</a>
-    <a href="#attendance">Điểm danh</a>
-    <a href="#students">Hồ sơ sinh viên</a>
-    <a href="#observations">Quan sát lớp</a>
-  </nav>
 
   <div class="connection-status" id="dashboardStatus" role="status" aria-live="polite"></div>
   <div class="action-status" id="dashboardActionStatus" role="status" aria-live="polite"></div>
@@ -120,25 +252,31 @@
     <div class="kpi"><div class="kpi-label">Trạng thái Camera lớp</div><div class="kpi-val" id="kpiCam" style="font-size:15px;margin-top:10px;">Offline</div></div>
   </section>
 
-  <div class="grid">
+  <div class="grid" id="dashboardContent">
     <aside class="side-column" aria-label="Công cụ buổi học">
       <div class="card qr-card">
-        <div class="card-head"><div><h3>Mã điểm danh</h3><div class="card-hint">QR tự đổi sau mỗi 5 phút</div></div><span class="badge badge-ok" id="qrStateBadge">Đang tải</span></div>
+        <div class="card-head"><div><h3>Mã điểm danh</h3><div class="card-hint">QR tự đổi sau mỗi 5 phút · <strong id="qrCountdown" aria-live="off">Đang tính thời gian…</strong></div></div><span class="badge badge-ok" id="qrStateBadge">Đang tải</span></div>
         <div class="warn-box" id="localhostWarn">
           Cảnh báo: Mã QR đang trỏ về <strong>localhost</strong> nên điện thoại không mở được. Hãy chạy Cloudflare Tunnel rồi nhập địa chỉ HTTPS trong mục cài đặt bên dưới.
         </div>
         <div class="qr-box"><img id="qrImg" src="/api/qr" alt="QR Check-in" /></div>
         <p class="qr-instruction">Học sinh dùng camera điện thoại để quét mã</p>
         <div class="muted" id="checkinLink"></div>
-        <details class="url-settings">
-          <summary>Cài đặt địa chỉ QR</summary>
-          <div class="url-row">
-            <input class="url-input" id="publicUrlInput" placeholder="Dán link HTTPS (VD: https://xxx.trycloudflare.com)" aria-label="Địa chỉ HTTPS dùng cho QR" />
-            <button class="btn btn-blue btn-sm" onclick="savePublicUrl()">Lưu</button>
-          </div>
-        </details>
+
       </div>
 
+    </aside>
+
+    <div class="dashboard-right">
+      <section class="card" id="attendance">
+        <div class="card-head"><div><h3>Điểm danh chính thức</h3><div class="card-hint">Danh sách check-in trong buổi học này</div></div><button class="btn btn-green" type="button" onclick="downloadExport('/api/export','diem-danh.csv')">Xuất CSV điểm danh</button></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Giờ</th><th>Trạng thái</th><th>Nguồn</th></tr></thead>
+          <tbody id="attBody"></tbody>
+        </table></div>
+      </section>
+
+      <div class="dashboard-right-bottom">
       <div class="card">
         <div class="card-head"><div><h3>Yêu cầu cần xem</h3><div class="card-hint">Giảng viên duyệt thủ công</div></div></div>
         <div id="manualList" class="muted">Không có yêu cầu nào.</div>
@@ -153,20 +291,20 @@
         </div>
         <p class="card-note">Hướng đầu là quan sát hình ảnh; không tự kết luận mức độ tập trung.</p>
       </div>
-    </aside>
+      </div>
 
-    <div>
-      <section class="card" id="attendance">
-        <div class="card-head"><div><h3>Điểm danh chính thức</h3><div class="card-hint">Danh sách check-in trong buổi học này</div></div></div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Giờ</th><th>Trạng thái</th><th>Nguồn</th></tr></thead>
-          <tbody id="attBody"></tbody>
-        </table></div>
+      <section class="card settings-card" id="settings">
+        <div class="card-head"><div><h3>Cài đặt kết nối điểm danh</h3><div class="card-hint">Địa chỉ công khai được nhúng vào QR để học sinh mở trên điện thoại</div></div></div>
+        <label for="publicUrlInput" class="settings-label">Địa chỉ HTTPS</label>
+        <div class="url-row"><input class="url-input" id="publicUrlInput" placeholder="https://ten-mien-cua-ban" aria-label="Địa chỉ HTTPS dùng cho QR" /><button class="btn btn-blue btn-sm" onclick="savePublicUrl()">Lưu địa chỉ</button></div>
+        <p class="settings-help">Dùng tên miền hoặc URL Cloudflare Tunnel đang hoạt động. Địa chỉ localhost chỉ dùng được trên chính máy chủ.</p>
       </section>
 
       <section class="card" id="students">
-        <div class="card-head"><div><h3>Hồ sơ sinh viên</h3><div class="card-hint">Duyệt hồ sơ trước khi cho phép điểm danh</div></div><input class="search-input" id="studentSearch" type="search" placeholder="Tìm theo MSSV hoặc họ tên" aria-label="Tìm hồ sơ sinh viên" /></div>
-        <div class="table-wrap"><table>
+        <div class="card-head"><div><h3>Hồ sơ sinh viên</h3><div class="card-hint">Duyệt hồ sơ trước khi cho phép điểm danh</div></div><div class="actions"><input class="search-input" id="studentSearch" type="search" placeholder="Tìm theo MSSV hoặc họ tên" aria-label="Tìm hồ sơ sinh viên" /></div></div>
+        <div class="student-summary" aria-label="Thống kê hồ sơ"><span class="summary-chip">Tổng: <strong id="studentTotal">0</strong></span><span class="summary-chip">Đã duyệt: <strong id="studentActive">0</strong></span><span class="summary-chip">Chờ duyệt: <strong id="studentPending">0</strong></span></div>
+        <div class="table-wrap"><table class="student-table">
+          <colgroup><col><col><col><col><col><col></colgroup>
           <thead><tr><th>Ảnh khuôn mặt nhìn thẳng</th><th>MSSV</th><th>Họ tên</th><th>Số mẫu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
           <tbody id="stuBody"></tbody>
         </table></div>
@@ -182,8 +320,37 @@
     </div>
   </div>
   </main>
+  </div>
+
+  <dialog id="studentDialog" aria-labelledby="studentDialogTitle">
+    <form class="dialog-content" id="studentForm" novalidate>
+      <div class="dialog-head"><h2 id="studentDialogTitle">Thêm sinh viên</h2><button class="dialog-close" type="button" onclick="closeDialog('studentDialog')" aria-label="Đóng">×</button></div>
+      <input type="hidden" id="studentOriginalId">
+      <div class="field" id="studentIdField"><label for="studentIdInput">Mã số sinh viên</label><input id="studentIdInput" maxlength="64" autocomplete="off" required><div class="field-error" id="studentIdError"></div></div>
+      <div class="field" id="studentNameField"><label for="studentNameInput">Họ và tên</label><input id="studentNameInput" maxlength="120" autocomplete="name" required><div class="field-error" id="studentNameError"></div></div>
+      <div class="field" id="studentStatusField"><label for="studentStatusInput">Trạng thái hồ sơ</label><select id="studentStatusInput"><option value="pending">Chờ duyệt</option><option value="active">Đã duyệt</option></select><div class="field-error" id="studentStatusError"></div></div>
+      <div class="face-field" id="studentFaceArea" hidden><img id="studentFaceImage" alt="Ảnh khuôn mặt nhìn thẳng"><div><strong>Ảnh khuôn mặt</strong><small id="studentFaceNote">Ảnh đang lưu trong hồ sơ.</small></div></div>
+      <p class="dialog-note" id="studentDialogNote">Sau khi tạo hồ sơ, sinh viên dùng QR để đăng ký khuôn mặt. Hồ sơ sẽ chờ giảng viên duyệt.</p>
+      <div class="field-error" id="studentFormError" role="alert"></div>
+      <div class="dialog-actions"><button class="btn btn-quiet" type="button" onclick="closeDialog('studentDialog')">Hủy</button><button class="btn btn-blue" id="studentSaveButton" type="submit">Lưu hồ sơ</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <div class="dialog-content"><div class="dialog-head"><h2 id="confirmTitle">Xác nhận thao tác</h2><button class="dialog-close" type="button" onclick="closeDialog('confirmDialog')" aria-label="Đóng">×</button></div><p class="confirm-copy" id="confirmMessage"></p><div class="dialog-actions"><button class="btn btn-quiet" onclick="closeDialog('confirmDialog')">Hủy</button><button class="btn btn-red" id="confirmAction">Xác nhận</button></div></div>
+  </dialog>
+
+  <dialog id="sessionDialog" aria-labelledby="sessionDialogTitle">
+    <form class="dialog-content" id="sessionForm" novalidate><div class="dialog-head"><h2 id="sessionDialogTitle">Mở buổi học mới</h2><button class="dialog-close" type="button" onclick="closeDialog('sessionDialog')" aria-label="Đóng">×</button></div><div class="field" id="sessionNameField"><label for="sessionNameInput">Tên lớp</label><input id="sessionNameInput" maxlength="80" required><div class="field-error" id="sessionNameError"></div></div><div class="field-error" id="sessionFormError" role="alert"></div><div class="dialog-actions"><button class="btn btn-quiet" type="button" onclick="closeDialog('sessionDialog')">Hủy</button><button class="btn btn-blue" id="sessionSaveButton" type="submit">Mở buổi</button></div></form>
+  </dialog>
 
   <script>
+    const legacyLabels = new Map(Object.entries({"Co mat": "Có mặt", "Di muon": "Đi muộn", "Co mat (Thu cong)": "Có mặt (thủ công)", "GV duyet thu cong": "Giảng viên duyệt thủ công", "GV tu choi": "Giảng viên từ chối", "Thu xac minh khuon mat 3 lan khong thanh cong": "Thử xác minh khuôn mặt 3 lần không thành công", "Khong xac minh duoc khuon mat sau 3 lan thu": "Không xác minh được khuôn mặt sau 3 lần thử", "mobile_1to1": "Điện thoại", "classroom_cam": "Camera lớp", "manual": "Thủ công"}));
+    function displayLabel(value) {
+      return legacyLabels.get(value) ?? String(value ?? "")
+        .replace("HUONG DAU LECH (CHAM NGUONG)", "HƯỚNG ĐẦU LỆCH (CHẠM NGƯỠNG)")
+        .replace("CUI DAU", "CÚI ĐẦU").replace("NGANG CAO", "NGẨNG CAO").replace("CHUA RO", "CHƯA RÕ");
+    }
     async function openCheckinKiosk() {
       const kiosk = window.open("about:blank", "_blank");
       if (!kiosk) {
@@ -209,11 +376,27 @@
     let urlInitialized = false;
     let dashboardRefreshInProgress = false;
     let actionStatusTimeout = null;
+    let sessionIsOpen = false;
+    let qrSessionIsOpen = false;
 
     function setDashboardStatus(message = "") {
       const status = document.getElementById("dashboardStatus");
       status.textContent = message;
       status.style.display = message ? "block" : "none";
+    }
+
+    function updateQrCountdown() {
+      const countdown = document.getElementById("qrCountdown");
+      if (!countdown) return;
+      if (!qrSessionIsOpen) { countdown.textContent = "QR đã tạm dừng"; return; }
+      const remaining = 300 - Math.floor((Date.now() / 1000) % 300);
+      const minutes = Math.floor(remaining / 60);
+      const seconds = remaining % 60;
+      countdown.textContent = `Còn ${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+      if (remaining === 300 || remaining === 1) {
+        document.getElementById("qrImg").src = `/api/qr?t=${Date.now()}`;
+        lastQrRefresh = Date.now();
+      }
     }
 
     function setActionStatus(message, kind = "ok") {
@@ -272,28 +455,152 @@
       refreshDashboard();
     }
 
-    async function editStudent(sid, currentName) {
-      const newSid = prompt("Sửa MSSV:", sid);
-      if (newSid === null || !newSid.trim()) return;
-      const newName = prompt("Sửa họ và tên:", currentName);
-      if (newName === null || !newName.trim()) return;
-      const saved = await performDashboardAction(`/api/students/${encodeURIComponent(sid)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ student_id: newSid.trim(), full_name: newName.trim() }),
-      }, "Đã cập nhật MSSV và họ tên.", "Không cập nhật được thông tin");
-      if (!saved) return;
-      refreshDashboard();
+    let currentIdentity = null;
+    let studentDialogMode = "create";
+    let pendingConfirmAction = null;
+
+    function closeDialog(id) { document.getElementById(id).close(); }
+
+    function clearFieldError(fieldId, errorId) {
+      document.getElementById(fieldId).classList.remove("invalid");
+      document.getElementById(errorId).textContent = "";
     }
 
-    async function deleteStudent(sid) {
-      if (!confirm(`Xóa hoàn toàn hồ sơ khuôn mặt của ${sid}?`)) return;
-      const deleted = await performDashboardAction(
-        `/api/students/${encodeURIComponent(sid)}`, { method: "DELETE" },
-        "Đã xóa hồ sơ khuôn mặt.", "Không xóa được hồ sơ",
-      );
-      if (!deleted) return;
-      refreshDashboard();
+    function setFieldError(fieldId, errorId, message) {
+      document.getElementById(fieldId).classList.add("invalid");
+      document.getElementById(errorId).textContent = message;
+    }
+
+    async function loadCurrentStaff() {
+      try {
+        const response = await fetch("/api/auth/me", {cache:"no-store"});
+        if (!response.ok) { window.location.replace("/login"); return false; }
+        currentIdentity = await response.json();
+        document.getElementById("staffName").textContent = "Giảng viên";
+        document.getElementById("staffRole").textContent = "Giảng viên";
+        document.getElementById("staffAvatar").textContent = "G";
+        return true;
+      } catch {
+        setDashboardStatus("Không kết nối được máy chủ đăng nhập.");
+        return false;
+      }
+    }
+
+    async function logout() {
+      try { await fetch("/api/logout", {method:"POST"}); } finally { window.location.replace("/login"); }
+    }
+
+    async function downloadExport(url, fallbackName) {
+      const button = document.activeElement;
+      if (button) button.disabled = true;
+      try {
+        const response = await fetch(url);
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.detail || `HTTP ${response.status}`);
+        }
+        const blob = await response.blob();
+        const disposition = response.headers.get("Content-Disposition") || "";
+        const nameMatch = disposition.match(/filename="?([^";]+)"?/i);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = nameMatch?.[1] || fallbackName;
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        setActionStatus("Đã tải file xuống.");
+      } catch (error) {
+        setActionStatus(`Không tải được file: ${error.message}`, "error");
+      } finally { if (button) button.disabled = false; }
+    }
+
+    function openStudentDialog(student = null) {
+      studentDialogMode = student ? "edit" : "create";
+      document.getElementById("studentDialogTitle").textContent = student ? "Sửa thông tin sinh viên" : "Thêm sinh viên";
+      document.getElementById("studentOriginalId").value = student?.student_id || "";
+      document.getElementById("studentIdInput").value = student?.student_id || "";
+      document.getElementById("studentNameInput").value = student?.full_name || "";
+      document.getElementById("studentStatusInput").value = student?.profile_status || "pending";
+      document.getElementById("studentIdField").hidden = false;
+      document.getElementById("studentNameField").hidden = false;
+      document.getElementById("studentStatusField").hidden = !student;
+      document.getElementById("studentDialogNote").textContent = student
+        ? "Trạng thái Đã duyệt chỉ lưu được khi hồ sơ đã có mẫu khuôn mặt."
+        : "Hồ sơ mới ở trạng thái Chờ duyệt. Sinh viên dùng QR để đăng ký khuôn mặt sau khi tạo.";
+      const faceArea = document.getElementById("studentFaceArea");
+      faceArea.hidden = !student || !student.has_preview;
+      if (student?.has_preview) {
+        document.getElementById("studentFaceImage").src = `/api/faces/${encodeURIComponent(student.student_id)}.jpg?t=${Date.now()}`;
+        document.getElementById("studentFaceNote").textContent = `${student.sample_count} mẫu khuôn mặt đang lưu.`;
+      }
+      ["studentIdField", "studentNameField", "studentStatusField"].forEach((id) => {
+        const map = {studentIdField:"studentIdError",studentNameField:"studentNameError",studentStatusField:"studentStatusError"};
+        document.getElementById(id).classList.remove("invalid"); document.getElementById(map[id]).textContent = "";
+      });
+      document.getElementById("studentFormError").textContent = "";
+      document.getElementById("studentSaveButton").textContent = student ? "Lưu thay đổi" : "Tạo hồ sơ";
+      document.getElementById("studentDialog").showModal();
+      document.getElementById("studentIdInput").focus();
+    }
+
+    document.getElementById("studentForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const sid = document.getElementById("studentIdInput").value.trim();
+      const name = document.getElementById("studentNameInput").value.trim().replace(/\s+/g," ");
+      const status = document.getElementById("studentStatusInput").value;
+      let valid = true;
+      if (!sid) { setFieldError("studentIdField","studentIdError","Vui lòng nhập MSSV."); valid = false; }
+      else clearFieldError("studentIdField","studentIdError");
+      if (!name) { setFieldError("studentNameField","studentNameError","Vui lòng nhập họ và tên."); valid = false; }
+      else clearFieldError("studentNameField","studentNameError");
+      if (!valid) return;
+      const saveButton = document.getElementById("studentSaveButton");
+      saveButton.disabled = true; saveButton.textContent = "Đang lưu…";
+      const originalId = document.getElementById("studentOriginalId").value;
+      try {
+        const response = await fetch(studentDialogMode === "edit"
+          ? `/api/students/${encodeURIComponent(originalId)}` : "/api/students", {
+          method: studentDialogMode === "edit" ? "PUT" : "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({student_id:sid,full_name:name,profile_status:status}),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.ok) {
+          const message = result.detail || "Không lưu được hồ sơ.";
+          if (/MSSV/.test(message)) setFieldError("studentIdField","studentIdError",message);
+          else if (/Họ tên/.test(message)) setFieldError("studentNameField","studentNameError",message);
+          else if (/mẫu khuôn mặt/.test(message)) setFieldError("studentStatusField","studentStatusError",message);
+          else document.getElementById("studentFormError").textContent = message;
+          return;
+        }
+        closeDialog("studentDialog");
+        setActionStatus(studentDialogMode === "edit" ? "Đã cập nhật hồ sơ sinh viên." : result.message);
+        await refreshDashboard();
+      } catch (error) {
+        document.getElementById("studentFormError").textContent = `Không kết nối được máy chủ: ${error.message}`;
+      } finally { saveButton.disabled = false; saveButton.textContent = studentDialogMode === "edit" ? "Lưu thay đổi" : "Tạo hồ sơ"; }
+    });
+
+    function showConfirm(title, message, label, callback, danger = true) {
+      document.getElementById("confirmTitle").textContent = title;
+      document.getElementById("confirmMessage").textContent = message;
+      const button = document.getElementById("confirmAction");
+      button.textContent = label;
+      button.className = danger ? "btn btn-red" : "btn btn-blue";
+      pendingConfirmAction = callback;
+      document.getElementById("confirmDialog").showModal();
+    }
+
+    document.getElementById("confirmAction").addEventListener("click", async () => {
+      const callback = pendingConfirmAction;
+      closeDialog("confirmDialog"); pendingConfirmAction = null;
+      if (callback) await callback();
+    });
+
+    function deleteStudent(sid) {
+      showConfirm("Xóa hồ sơ sinh viên?", `Hồ sơ ${sid}, mẫu khuôn mặt và các bản ghi liên quan sẽ bị xóa. Thao tác này không thể hoàn tác.`, "Xóa hồ sơ", async () => {
+        const deleted = await performDashboardAction(`/api/students/${encodeURIComponent(sid)}`, {method:"DELETE"}, "Đã xóa hồ sơ sinh viên.", "Không xóa được hồ sơ");
+        if (deleted) await refreshDashboard();
+      });
     }
 
     async function refreshDashboard() {
@@ -306,11 +613,14 @@
           cache: "no-store",
           signal: requestController.signal,
         });
+        if (response.status === 401) { window.location.replace("/login"); return; }
         if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
         const d = await response.json();
         document.getElementById("sessionInfo").textContent =
           `Phiên #${d.session.id} | Lớp: ${d.session.class_name} | ${d.session.is_open ? "Đang mở" : "Đã đóng"} | Bắt đầu: ${d.session.started_at}`;
         const sessionOpen = Boolean(d.session.is_open);
+        sessionIsOpen = sessionOpen;
+        qrSessionIsOpen = sessionOpen;
         document.getElementById("sessionDot").classList.toggle("on", sessionOpen);
         document.getElementById("sessionDot").classList.toggle("off", !sessionOpen);
         const qrStateBadge = document.getElementById("qrStateBadge");
@@ -362,8 +672,8 @@
               <td>${esc(r.student_id)}</td>
               <td>${esc(r.full_name)}</td>
               <td>${esc((r.checked_in_at || "").slice(11))}</td>
-              <td><span class="badge badge-ok">${esc(r.status)}</span></td>
-              <td>${esc(r.source || "mobile_1to1")}</td>
+              <td><span class="badge badge-ok">${esc(displayLabel(r.status))}</span></td>
+              <td>${esc(displayLabel(r.source || "mobile_1to1"))}</td>
             </tr>`).join("");
 
         // Bảng hồ sơ sinh viên + duyệt
@@ -371,6 +681,9 @@
         const studentQuery = document.getElementById("studentSearch").value.trim().toLocaleLowerCase("vi");
         const visibleStudents = d.students.filter((student) =>
           !studentQuery || `${student.student_id} ${student.full_name}`.toLocaleLowerCase("vi").includes(studentQuery));
+        document.getElementById("studentTotal").textContent = String(d.students.length);
+        document.getElementById("studentActive").textContent = String(d.students.filter((s) => s.profile_status === "active").length);
+        document.getElementById("studentPending").textContent = String(d.students.filter((s) => s.profile_status !== "active").length);
         stuBody.innerHTML = !visibleStudents.length
           ? (d.students.length
             ? `<tr><td colspan="6" class="empty-state">Không có hồ sơ khớp từ khóa.</td></tr>`
@@ -383,7 +696,7 @@
             const badge = isPending
               ? `<span class="badge badge-warn">Chờ duyệt</span>`
               : `<span class="badge badge-ok">Đã duyệt</span>`;
-            const approveBtn = isPending
+            const approveBtn = isPending && Number(s.sample_count) > 0
               ? `<button class="btn btn-green btn-sm" data-action="approve" data-sid="${esc(s.student_id)}">Duyệt</button>`
               : ``;
             return `
@@ -393,11 +706,11 @@
                 <td>${esc(s.full_name)}</td>
                 <td>${esc(s.sample_count)} mẫu</td>
                 <td>${badge}</td>
-                <td style="display:flex;gap:6px;">
+                <td><div class="student-actions">
                   ${approveBtn}
-                  <button class="btn btn-blue btn-sm" data-action="edit" data-sid="${esc(s.student_id)}" data-name="${esc(s.full_name)}">Sửa thông tin</button>
+                  <button class="btn btn-outline-green btn-sm" data-action="edit" data-sid="${esc(s.student_id)}" data-name="${esc(s.full_name)}" data-status="${esc(s.profile_status)}" data-samples="${esc(s.sample_count)}" data-preview="${s.has_preview ? "true" : "false"}">Sửa thông tin</button>
                   <button class="btn btn-red btn-sm" data-action="delete" data-sid="${esc(s.student_id)}">Xóa</button>
-                </td>
+                </div></td>
               </tr>`;
           }).join("");
 
@@ -407,7 +720,7 @@
           ? `<span class="muted">Không có yêu cầu nào.</span>`
           : d.manual_requests.map((m) => `
             <div class="req-item">
-              <div><strong>${esc(m.student_id)} - ${esc(m.full_name)}</strong><div class="muted">${esc(m.reason)}</div></div>
+              <div><strong>${esc(m.student_id)} - ${esc(m.full_name)}</strong><div class="muted">${esc(displayLabel(m.reason))}</div></div>
               <div style="display:flex;gap:6px;">
                 <button class="btn btn-green btn-sm" data-action="resolve" data-id="${esc(m.id)}" data-approve="true">Duyệt</button>
                 <button class="btn btn-red btn-sm" data-action="resolve" data-id="${esc(m.id)}" data-approve="false">Từ chối</button>
@@ -422,7 +735,7 @@
             <tr>
               <td>${esc((e.created_at || "").slice(11))}</td>
               <td>${e.student_id ? `${esc(e.student_id)} - ${esc(e.full_name)}` : `Unknown #${esc(e.track_id)}`}</td>
-              <td><span class="badge badge-warn">${esc(e.event_type)}</span></td>
+              <td><span class="badge badge-warn">${esc(displayLabel(e.event_type))}</span></td>
               <td>${esc(e.duration_sec)}s</td>
             </tr>`).join("");
         setDashboardStatus("");
@@ -438,7 +751,7 @@
       const resolved = await performDashboardAction(`/api/manual-request/${id}/resolve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approve, note: approve ? "GV duyet thu cong" : "GV tu choi" }),
+        body: JSON.stringify({ approve, note: approve ? "Giảng viên duyệt thủ công" : "Giảng viên từ chối" }),
       }, approve ? "Đã duyệt yêu cầu thủ công." : "Đã từ chối yêu cầu thủ công.", "Không xử lý được yêu cầu");
       if (!resolved) return;
       refreshDashboard();
@@ -449,7 +762,7 @@
       if (!button) return;
       const sid = button.dataset.sid;
       if (button.dataset.action === "approve") approveStudent(sid, true);
-      if (button.dataset.action === "edit") editStudent(sid, button.dataset.name);
+      if (button.dataset.action === "edit") openStudentDialog({student_id:sid,full_name:button.dataset.name,profile_status:button.dataset.status,sample_count:button.dataset.samples,has_preview:button.dataset.preview === "true"});
       if (button.dataset.action === "delete") deleteStudent(sid);
     });
 
@@ -458,32 +771,67 @@
       if (button) resolveManual(Number(button.dataset.id), button.dataset.approve === "true");
     });
 
-    async function openNewSession() {
-      const cname = prompt("Nhập tên lớp cho buổi học mới:", "XLAS_2026");
-      if (!cname) return;
-      const opened = await performDashboardAction("/api/session/open", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ class_name: cname }),
-      }, "Đã mở buổi học.", "Không mở được buổi học");
-      if (!opened) return;
-      lastQrRefresh = 0;
-      refreshDashboard();
+    function openNewSession() {
+      document.getElementById("sessionNameInput").value = "XLAS_2026";
+      document.getElementById("sessionFormError").textContent = "";
+      document.getElementById("sessionDialog").showModal();
+      document.getElementById("sessionNameInput").focus();
     }
 
-    async function closeSession() {
-      if (!confirm("Đóng buổi học hiện tại? QR, camera và check-in sẽ ngừng nhận dữ liệu.")) return;
-      const closed = await performDashboardAction(
-        "/api/session/close", { method: "POST" },
-        "Đã đóng buổi học.", "Không đóng được buổi học",
-      );
-      if (!closed) return;
-      lastQrRefresh = 0;
-      refreshDashboard();
+    document.getElementById("sessionForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = document.getElementById("sessionNameInput");
+      const name = input.value.trim();
+      if (!name) { setFieldError("sessionNameField","sessionNameError","Vui lòng nhập tên lớp."); input.focus(); return; }
+      clearFieldError("sessionNameField","sessionNameError");
+      const button = document.getElementById("sessionSaveButton");
+      const openSession = async () => {
+        button.disabled = true; button.textContent = "Đang mở…";
+        const opened = await performDashboardAction("/api/session/open", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({class_name:name})}, "Đã mở buổi học.", "Không mở được buổi học");
+        button.disabled = false; button.textContent = "Mở buổi";
+        if (opened) { closeDialog("sessionDialog"); lastQrRefresh = 0; await refreshDashboard(); }
+      };
+      if (sessionIsOpen) {
+        showConfirm("Mở buổi học mới?", "Buổi hiện tại sẽ được đóng và QR check-in cũ hết hiệu lực.", "Mở buổi mới", openSession, false);
+      } else await openSession();
+    });
+
+    function closeSession() {
+      showConfirm("Đóng buổi học?", "QR sẽ hết hiệu lực và các lượt check-in mới sẽ dừng.", "Đóng buổi", async () => {
+        const closed = await performDashboardAction("/api/session/close", {method:"POST"}, "Đã đóng buổi học.", "Không đóng được buổi học");
+        if (closed) { lastQrRefresh = 0; await refreshDashboard(); }
+      }, false);
     }
 
-    refreshDashboard();
-    setInterval(refreshDashboard, 3000);
+    const pageNames = {overview:"Tổng quan lớp học",attendance:"Điểm danh",students:"Hồ sơ sinh viên",observations:"Quan sát lớp",settings:"Cài đặt"};
+    function navigatePage(page, updateHash = false) {
+      const selected = pageNames[page] ? page : "overview";
+      const shell = document.getElementById("appShell");
+      shell.dataset.page = selected;
+      document.getElementById("pageTitle").textContent = pageNames[selected];
+      document.querySelectorAll(".sidebar-nav a").forEach((link) => {
+        const active = link.dataset.page === selected;
+        link.classList.toggle("active", active);
+        if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+      });
+      if (updateHash && location.hash !== `#${selected}`) history.pushState(null, "", `#${selected}`);
+      window.scrollTo({top:0,behavior:"instant"});
+    }
+    document.querySelectorAll(".sidebar-nav a").forEach((link) => link.addEventListener("click", (event) => {
+      event.preventDefault();
+      navigatePage(link.dataset.page, true);
+    }));
+    window.addEventListener("popstate", () => navigatePage(location.hash.slice(1)));
+    navigatePage(location.hash.slice(1) || "overview");
+
+    (async () => {
+      if (await loadCurrentStaff()) {
+        await refreshDashboard();
+        setInterval(refreshDashboard, 3000);
+        updateQrCountdown();
+        setInterval(updateQrCountdown, 1000);
+      }
+    })();
   </script>
 </body>
 </html>
