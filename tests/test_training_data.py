@@ -13,6 +13,7 @@ from config import is_yolo_model_path_available
 from training.prepare_hollywood_heads import assign_movie_splits, parse_annotations, yolo_boxes
 from training.prepare_openimages_head import convert_boxes, read_head_boxes
 from training.prepare_openimages_head_person import _sanitize_yolo_line, _yolo_line, prepare_split
+from training.prepare_crowdhuman_head_person import parse_record, prepare as prepare_crowdhuman
 from training.prepare_ucolaeo_head import parse_head_annotations, yolo_lines
 from training.prepare_scut_head_combined import copy_ucolaeo
 
@@ -179,6 +180,65 @@ class UcoLaeoPreparationTests(unittest.TestCase):
             counts = copy_ucolaeo(root, output, frame_stride=2)
             self.assertEqual(counts["U_train"], {"images": 3, "boxes": 3, "frame_stride": 2})
             self.assertEqual(counts["U_val"], {"images": 3, "boxes": 3, "frame_stride": 2})
+
+
+class CrowdHumanPreparationTests(unittest.TestCase):
+    @staticmethod
+    def record(count=4):
+        boxes = []
+        for index in range(count):
+            boxes.append({
+                "tag": "person", "fbox": [10 + index * 10, 10, 8, 30],
+                "hbox": [11 + index * 10, 11, 6, 7],
+                "extra": {"ignore": 0},
+                "head_attr": {"ignore": 0, "unsure": 0},
+            })
+        return {"ID": "sample.jpg", "gtboxes": boxes}
+
+    def test_converts_complete_four_person_record_to_two_classes(self):
+        labels = parse_record(self.record(), 100, 100)
+        self.assertEqual(len(labels), 8)
+        self.assertTrue(all(line.startswith("0 ") for line in labels[:4]))
+        self.assertTrue(all(line.startswith("1 ") for line in labels[4:]))
+
+    def test_rejects_images_with_mask_or_uncertain_head_annotations(self):
+        record = self.record()
+        record["gtboxes"].append({"tag": "mask", "fbox": [0, 0, 10, 10]})
+        self.assertIsNone(parse_record(record, 100, 100))
+        record = self.record()
+        record["gtboxes"][0]["head_attr"]["unsure"] = 1
+        self.assertIsNone(parse_record(record, 100, 100))
+
+    def test_rejects_person_counts_outside_configured_range(self):
+        self.assertIsNone(parse_record(self.record(3), 100, 100))
+        self.assertIsNone(parse_record(self.record(9), 100, 100))
+
+    def test_prepares_local_density_subset_without_changing_existing_dataset(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            images = root / "source_images" / "nested"
+            images.mkdir(parents=True)
+            Image.new("RGB", (100, 100)).save(images / "sample.jpg")
+            annotations = root / "annotation_train.odgt"
+            annotations.write_text(json.dumps(self.record()) + "\n", encoding="utf-8")
+            existing = root / "existing"
+            for split in ("train", "val"):
+                image_dir, label_dir = existing / "images" / split, existing / "labels" / split
+                image_dir.mkdir(parents=True)
+                label_dir.mkdir(parents=True)
+                stem = f"existing_{split}"
+                Image.new("RGB", (10, 10)).save(image_dir / f"{stem}.jpg")
+                (label_dir / f"{stem}.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+            output = root / "out"
+            summary = prepare_crowdhuman(annotations, root / "source_images", existing, output)
+            self.assertEqual(summary["added_images"], 1)
+            self.assertEqual(summary["head_boxes_added"], 4)
+            self.assertEqual(summary["person_boxes_added"], 4)
+            self.assertTrue((output / "images" / "train" / "sample.jpg").is_file())
+            self.assertTrue((output / "images" / "val" / "existing_val.jpg").is_file())
+            self.assertEqual((existing / "labels" / "train" / "existing_train.txt").read_text(encoding="utf-8"),
+                             "0 0.5 0.5 0.2 0.2\n")
 
 
 class DetectorCheckpointPathTests(unittest.TestCase):
