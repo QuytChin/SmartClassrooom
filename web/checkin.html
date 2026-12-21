@@ -185,14 +185,12 @@
     <span class="pill" id="pillHttps">HTTPS: ...</span>
     <span class="pill" id="pillCam">Camera: đang mở...</span>
   </div>
-
-  <select id="cameraChoice" aria-label="Chọn camera" hidden style="max-width:95%;padding:8px;border-radius:10px"></select>
   <div class="tabs">
     <button class="tab-btn active" id="tabCheckin" onclick="switchMode('checkin')">Check-in Điểm danh</button>
     <button class="tab-btn" id="tabEnroll" onclick="switchMode('enroll')">Đăng ký khuôn mặt</button>
   </div>
 
-  <div class="form-box">
+  <div class="form-box hidden" id="enrollmentFields">
     <input class="input" id="studentId" placeholder="Nhập Mã số sinh viên (VD: 24110165)" autocomplete="off" />
     <input class="input hidden" id="fullName" placeholder="Nhập Họ và tên sinh viên" autocomplete="off" />
   </div>
@@ -333,21 +331,16 @@
       currentMode = mode;
       document.getElementById("tabCheckin").classList.toggle("active", mode === "checkin");
       document.getElementById("tabEnroll").classList.toggle("active", mode === "enroll");
+      document.getElementById("enrollmentFields").classList.toggle("hidden", mode !== "enroll");
+      document.getElementById("studentId").classList.toggle("hidden", mode !== "enroll");
       document.getElementById("fullName").classList.toggle("hidden", mode !== "enroll");
+      manualBtn.style.display = "none";
       guideText.textContent = "Vui lòng giữ khuôn mặt hướng thẳng vào camera";
       manualBtn.style.display = "none";
       setStatus("");
       setRing(0);
       updateActionButtonLabel();
     }
-
-    const cameraChoice = document.getElementById("cameraChoice");
-    cameraChoice.onchange = () => {
-      stopCamera();
-      cameraInitializationStarted = false;
-      setStatus("");
-      void runDiagnosticsAndCamera();
-    };
 
     async function runDiagnosticsAndCamera() {
       if (cameraInitializationStarted) return;
@@ -383,14 +376,8 @@
         return;
       }
       try {
-        cameraChoice.disabled = true;
         setPill("pillCam", "Đang mở camera…", "");
-        let deviceId = cameraChoice.value;
-        if (!deviceId && ["127.0.0.1", "localhost"].includes(location.hostname)) {
-          const inputs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-          deviceId = inputs.find(d => d.kind === "videoinput" && /^(HD Webcam|Integrated Camera|Integrated Webcam)\b/i.test(d.label))?.deviceId;
-        }
-        cameraStream = await openVideoInput(deviceId);
+        cameraStream = await openVideoInput("");
         if (!sessionValid) { stopCamera(); return; }
         video.srcObject = cameraStream;
         await new Promise((resolve, reject) => {
@@ -426,14 +413,6 @@
         guideText.textContent = "Camera chưa sẵn sàng";
         setStatus(reason, "err");
       } finally {
-        const selected = cameraStream?.getVideoTracks()[0]?.getSettings().deviceId || "";
-        const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) || [];
-        const cameras = devices.filter(d => d.kind === "videoinput" && d.deviceId);
-        cameraChoice.replaceChildren(new Option("Chọn camera", ""),
-          ...cameras.map((d, i) => new Option(d.label || "Camera " + (i + 1), d.deviceId)));
-        cameraChoice.value = selected;
-        cameraChoice.hidden = cameras.length < 2 && !!selected || !cameras.length;
-        cameraChoice.disabled = false;
       }
     }
 
@@ -471,34 +450,54 @@
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-    async function countdown(sec) {
-      for (let s = sec; s >= 1; s--) {
-        guideText.textContent = `Giữ thẳng mặt trong khung... (${s})`;
-        setRing((sec - s + 1) * 10, "#9ca3af");
-        await sleep(550);
-      }
-    }
-
-    async function collectBurst(count, intervalMs, promptMid) {
-      const frames = [];
-      for (let i = 0; i < count; i++) {
-        if (i === Math.floor(count / 3) && promptMid) {
-          guideText.textContent = promptMid;
+    async function guidedEnrollment(sid, fullName) {
+      const steps = ["Nhìn thẳng vào camera", "← Quay nhẹ sang trái", "Quay nhẹ sang phải →",
+                     "↑ Ngẩng mặt lên", "↓ Cúi mặt xuống"];
+      let attempt = "", step = 0, deadline = performance.now() + 10000;
+      const render = () => {
+        const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+        guideText.textContent = (step + 1) + "/5 · " + steps[step] + " · " + seconds + " giây";
+        setRing(step * 20, "#2563eb");
+      };
+      const timer = setInterval(render, 200);
+      try {
+        render();
+        setStatus("Đưa mặt vào giữa vòng tròn. Camera sẽ tự chụp khi đúng tư thế.");
+        while (sessionValid && cameraReady) {
+          const left = deadline - performance.now();
+          if (left <= 0) break;
+          const frame = captureFrame();
+          if (!frame) break;
+          const response = await fetch("/api/enroll", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            signal: AbortSignal.timeout(Math.max(2000, Math.ceil(left) + 1000)),
+            body: JSON.stringify({student_id: sid, full_name: fullName, session_id: sessionId,
+                                  token: qrToken, attempt, step, frame})
+          });
+          const result = await response.json();
+          if (!response.ok) return {ok: false, message: typeof result.detail === "string"
+            ? result.detail : "Kiểm tra lại MSSV và họ tên."};
+          if (result.ok) return result;
+          if (!sessionValid || !cameraReady) break;
+          attempt = result.attempt;
+          step = result.step;
+          deadline = performance.now() + Math.min(result.remaining, 4) * 1000;
+          render();
+          setStatus(result.message);
+          await sleep(220);
         }
-        const f = captureFrame();
-        if (f) frames.push(f);
-        setRing(25 + ((i + 1) / count) * 65, "#2563eb");
-        await sleep(intervalMs);
+        return {ok: false, message: "Hết giờ hoặc camera đã dừng. Hãy bắt đầu lại."};
+      } finally {
+        clearInterval(timer);
       }
-      return frames;
     }
 
     async function startProcess() {
       if (processing) return;
       if (!cameraReady || !sessionValid) return;
-      const sid = document.getElementById("studentId").value.trim();
+      const sid = currentMode === "enroll" ? document.getElementById("studentId").value.trim() : "";
       const fullName = document.getElementById("fullName").value.trim();
-      if (!sid) {
+      if (currentMode === "enroll" && !sid) {
         setStatus("Vui lòng nhập Mã số sinh viên trước.", "err");
         return;
       }
@@ -508,9 +507,10 @@
       }
 
       processing = true;
+      if (currentMode === "enroll") document.getElementById("studentId").readOnly = true;
+      document.getElementById("fullName").readOnly = true;
       document.querySelectorAll(".tab-btn").forEach(tab => tab.disabled = true);
       actionBtn.disabled = true;
-      cameraChoice.disabled = true;
       setStatus("");
 
       let audio;
@@ -520,23 +520,6 @@
             audio = new AudioContext();
             void audio.resume().catch(() => {});
           } catch { /* Visual instructions also work without audio. */ }
-          const pre = await fetch("/api/checkin/preflight", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ student_id: sid, session_id: sessionId, token: qrToken }),
-          }).then((r) => r.json());
-
-          if (!pre.ok) {
-            setStatus(pre.message, "err", `Mã: ${pre.code}`);
-            setRing(100, "#ef4444");
-            return;
-          }
-          if (pre.already_checked_in) {
-            guideText.textContent = "Bạn đã điểm danh buổi này rồi";
-            setStatus(pre.message, "ok");
-            setRing(100, "#10b981");
-            return;
-          }
 
           guideText.textContent = "Nhìn thẳng. Khi được nhắc, nhắm mắt 1 giây rồi mở lại.";
           setRing(5, "#2563eb");
@@ -570,7 +553,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              student_id: sid,
+              student_id: "",
               session_id: sessionId,
               token: qrToken,
               frames,
@@ -606,25 +589,9 @@
             })[res.code] || "Xác minh chưa thành công";
             setStatus(`${res.message} (Lần ${retryCount}/${MAX_RETRIES})`, "err", detail);
             setRing(100, "#ef4444");
-            if (retryCount >= MAX_RETRIES) manualBtn.style.display = "block";
           }
         } else {
-          await countdown(2);
-          const frames = await collectBurst(7, 220, "Giữ rõ nét, hơi nghiêng nhẹ mặt...");
-          guideText.textContent = "Đang kiểm tra chất lượng & lưu mẫu...";
-
-          const res = await fetch("/api/enroll", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              student_id: sid,
-              full_name: fullName,
-              session_id: sessionId,
-              token: qrToken,
-              frames,
-            }),
-          }).then((r) => r.json());
-
+          const res = await guidedEnrollment(sid, fullName);
           const detail = res.elapsed_ms ? `Xử lý: ${res.elapsed_ms}ms` : "";
           if (res.ok) {
             guideText.textContent = res.profile_status === "active"
@@ -645,8 +612,9 @@
       } finally {
         if (audio) void audio.close().catch(() => {});
         processing = false;
+        document.getElementById("studentId").readOnly = false;
+        document.getElementById("fullName").readOnly = false;
         document.querySelectorAll(".tab-btn").forEach(tab => tab.disabled = false);
-        cameraChoice.disabled = false;
         updateActionButtonLabel();
       }
     }

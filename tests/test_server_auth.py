@@ -30,7 +30,7 @@ class ServerAuthTests(unittest.TestCase):
             "Depends": lambda _security: None, "staff_auth": object(),
             "camera_auth": object(), "ADMIN_TOKEN": "admin-test-token",
             "CAMERA_TOKEN": "camera-test-token", "QR_SECRET": b"qr-test-secret",
-            "QR_ROTATE_SECONDS": 60, "QR_TOKEN_HEX_LENGTH": 32,
+            "QR_ROTATE_SECONDS": 300, "QR_TOKEN_HEX_LENGTH": 32,
             "state_lock": threading.RLock(),
             "active_session": {"id": 7},
         }
@@ -40,7 +40,7 @@ class ServerAuthTests(unittest.TestCase):
         cls.tree = tree
 
     def test_qr_is_required_and_tied_to_current_session(self):
-        current_slot = int(time.time() // 60)
+        current_slot = int(time.time() // 300)
         token = self.auth["_make_qr_token"](7, current_slot)
         self.assertEqual(len(token), 32)
         self.assertRegex(token, r"^[0-9a-f]{32}$")

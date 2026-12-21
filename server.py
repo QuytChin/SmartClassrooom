@@ -43,6 +43,7 @@ from database.attendance_db import AttendanceDB
 from vision.face_recognizer import FaceRecognitionEngine
 from vision.head_pose import HeadPoseEstimator
 from vision.liveness import detect_phone_screen_bezel, verify_true_blink_sequence
+from vision.enrollment import STEPS, face_position, matches_step
 from vision.preprocess import ImagePreprocessor
 
 WEB_DIR = BASE_DIR / "web"
@@ -50,9 +51,9 @@ FACES_PREVIEW_DIR = OUTPUTS_DIR / "faces"
 FACES_PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
 
 QR_SECRET = (os.environ.get("SMART_ROOM_QR_SECRET") or secrets.token_hex(32)).encode("utf-8")
-QR_ROTATE_SECONDS = 60
+QR_ROTATE_SECONDS = 5 * 60
 QR_TOKEN_HEX_LENGTH = 32  # 128-bit truncated HMAC; every phone request schema accepts this length.
-MIN_ENROLL_VALID_SAMPLES = 3
+
 COMMON_API_TOKEN = os.environ.get("SMART_ROOM_API_TOKEN", "")
 ADMIN_TOKEN = os.environ.get("SMART_ROOM_ADMIN_TOKEN") or COMMON_API_TOKEN or secrets.token_urlsafe(32)
 CAMERA_TOKEN = os.environ.get("SMART_ROOM_CAMERA_TOKEN") or COMMON_API_TOKEN or secrets.token_urlsafe(32)
@@ -221,6 +222,24 @@ def _save_face_preview(student_id: str, aligned_bgr: np.ndarray) -> None:
         dst.write_bytes(buf.tobytes())
 
 
+def _save_face_enrollment_samples(student_id: str, samples) -> int:
+    """Save only five aligned 112px face crops under ignored local outputs."""
+    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
+    if not safe_id:
+        return 0
+    directory = FACES_PREVIEW_DIR / safe_id
+    directory.mkdir(parents=True, exist_ok=True)
+    saved = 0
+    for index, (_, aligned_bgr, _) in enumerate(samples):
+        if aligned_bgr is None or aligned_bgr.shape[:2] != (112, 112):
+            continue
+        ok, encoded = cv2.imencode(".jpg", aligned_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+        if ok:
+            (directory / f"pose_{index + 1}.jpg").write_bytes(encoded.tobytes())
+            saved += 1
+    return saved
+
+
 # ----- Schemas -----
 class PublicUrlPayload(BaseModel):
     public_base_url: str = Field(default="", max_length=255)
@@ -233,7 +252,7 @@ class PreflightRequest(BaseModel):
 
 
 class VerifyCheckinRequest(BaseModel):
-    student_id: str = Field(min_length=1, max_length=64)
+    student_id: str = Field(default="", max_length=64)
     session_id: int
     token: str = Field(min_length=16, max_length=128)
     frames: List[str] = Field(min_length=3, max_length=12)
@@ -244,9 +263,9 @@ class EnrollRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=120)
     session_id: int
     token: str = Field(min_length=16, max_length=128)
-    class_name: str = DEFAULT_CLASS_NAME
-    auto_approve: bool = False  # Public enrollment luôn pending; client không được tự duyệt.
-    frames: List[str] = Field(min_length=3, max_length=12)
+    attempt: str = Field(default="", max_length=64)
+    step: int = Field(ge=0, le=4)
+    frame: str = Field(min_length=1, max_length=800000)
 
 
 class ApproveStudentPayload(BaseModel):
@@ -569,19 +588,19 @@ def checkin_preflight(payload: PreflightRequest):
         return {"ok": False, "code": "EMPTY_ID", "message": "Vui lòng nhập MSSV."}
 
     if not verify_mobile_request(payload.session_id, payload.token):
-        return {"ok": False, "code": "QR_EXPIRED", "message": "Mã QR đã hết hạn (60s). Vui lòng quét lại mã trên bảng."}
+        return {"ok": False, "code": "QR_EXPIRED", "message": "Mã QR đã hết hạn (5 phút). Vui lòng quét lại mã trên bảng."}
 
     session_id = payload.session_id
 
-    student = db.get_student(sid)
-    if student is None:
+    student = db.get_student(sid) if sid else None
+    if sid and student is None:
         return {
             "ok": False,
             "code": "NOT_REGISTERED",
             "message": f"MSSV {sid} chưa đăng ký khuôn mặt. Hãy chuyển sang tab Đăng ký.",
         }
 
-    if student.get("profile_status") != "active":
+    if student is not None and student.get("profile_status") != "active":
         return {
             "ok": False,
             "code": "PROFILE_PENDING",
@@ -611,6 +630,14 @@ def checkin_preflight(payload: PreflightRequest):
     }
 
 
+enrollments = {}
+
+
+def expire_enrollment(key):
+    with vision_lock:
+        enrollments.pop(key, None)
+
+
 @app.post("/api/enroll")
 def enroll_student(payload: EnrollRequest):
     t0 = time.monotonic()
@@ -622,57 +649,62 @@ def enroll_student(payload: EnrollRequest):
         raise HTTPException(status_code=403, detail="QR đã hết hạn hoặc thuộc buổi học khác.")
     if db.get_student(sid) is not None:
         raise HTTPException(status_code=409, detail="MSSV đã có hồ sơ; liên hệ giảng viên để cập nhật.")
-    if len(payload.frames) < MIN_ENROLL_VALID_SAMPLES:
-        return {
-            "ok": False,
-            "code": "TOO_FEW_FRAMES",
-            "message": f"Cần gửi tối thiểu {MIN_ENROLL_VALID_SAMPLES} khung hình để đăng ký.",
-        }
-
-    candidates = []
-    rejected_multi = 0
-    rejected_no_face = 0
-    rejected_blur = 0
-
+    owner = (payload.session_id, sid, name, payload.token)
     with vision_lock:
-        for b64 in payload.frames[:10]:
-            img = _decode_base64_image(b64)
-            if img is None:
-                continue
-            enh, _ = preprocessor.enhance_illumination(img)
-            dets = face_engine.detect_faces(enh)
-            if len(dets) > 1:
-                rejected_multi += 1
-                continue
-            if len(dets) != 1:
-                rejected_no_face += 1
-                continue
-            aligned, emb = face_engine.align_and_extract(enh, dets[0]["raw"])
-            sharp = preprocessor.compute_sharpness(aligned)
-            if sharp < MIN_FACE_SHARPNESS_LAPLACIAN * 0.45:
-                rejected_blur += 1
-                continue
-            candidates.append((sharp, aligned, emb))
+        now = time.monotonic()
+        key = payload.attempt
+        if not key and payload.step == 0:
+            if len(enrollments) >= 100:
+                raise HTTPException(429, "Đang có nhiều lượt đăng ký. Hãy thử lại sau.")
+            key = secrets.token_urlsafe(24)
+            enrollments[key] = {"owner": owner, "samples": [], "deadline": now + 15, "front": None}
+            cleanup = threading.Timer(50, expire_enrollment, args=(key,))
+            cleanup.daemon = True
+            cleanup.start()
+        flow = enrollments.get(key)
+        if not flow or flow["owner"] != owner or len(flow["samples"]) != payload.step:
+            raise HTTPException(409, "Sai thứ tự hoặc lượt đăng ký đã hết hạn. Hãy bắt đầu lại.")
 
-    elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
-    if len(candidates) < MIN_ENROLL_VALID_SAMPLES:
-        return {
-            "ok": False,
-            "code": "INSUFFICIENT_VALID_SAMPLES",
-            "valid_samples": len(candidates),
-            "required": MIN_ENROLL_VALID_SAMPLES,
-            "rejected": {"no_face": rejected_no_face, "multi_face": rejected_multi, "blur": rejected_blur},
-            "elapsed_ms": elapsed_ms,
-            "message": (
-                f"Chỉ thu được {len(candidates)}/{MIN_ENROLL_VALID_SAMPLES} mẫu đạt chuẩn "
-                f"(không thấy mặt: {rejected_no_face}, nhiều mặt: {rejected_multi}, mờ: {rejected_blur}). "
-                "Vui lòng giữ yên 1 mặt ở nơi đủ sáng và thử lại."
-            ),
-        }
+        def progress(message):
+            left = flow["deadline"] - time.monotonic()
+            if left <= 0:
+                enrollments.pop(key, None)
+                raise HTTPException(408, "Hết thời gian thực hiện. Hãy bắt đầu lại.")
+            return {"ok": False, "attempt": key, "step": len(flow["samples"]),
+                    "remaining": left, "message": message}
 
-    # Giữ tối đa 5 mẫu sắc nét nhất và lưu ảnh đại diện mẫu sắc nét nhất để giảng viên duyệt
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    chosen = candidates[:5]
+        progress("")
+        img = _decode_base64_image(payload.frame)
+        if img is None or img.shape[:2] != (480, 480):
+            raise HTTPException(400, "Khung hình không hợp lệ.")
+        enh, _ = preprocessor.enhance_illumination(img)
+        faces = face_engine.detect_faces(enh)
+        if len(faces) != 1:
+            return progress("Chỉ để một người trong khung" if faces else "Đưa mặt vào vòng tròn")
+        face = faces[0]
+        position, hint = face_position(face, 480, 480)
+        if position is None:
+            return progress(hint)
+        if not matches_step(payload.step, position, flow["front"]):
+            return progress(STEPS[payload.step] + " nhẹ, giữ yên khi đúng hướng")
+        aligned, emb = face_engine.align_and_extract(enh, face["raw"])
+        sharp = preprocessor.compute_sharpness(aligned)
+        if sharp < MIN_FACE_SHARPNESS_LAPLACIAN * .45:
+            return progress("Giữ yên và tăng ánh sáng")
+        chosen = flow["samples"]
+        if chosen:
+            gallery = {sid: {"embeddings": [chosen[0][2]]}}
+            if not face_engine.verify_1to1(emb, sid, gallery, SFACE_COSINE_THRESHOLD)[0]:
+                return progress("Quay nhẹ hơn để camera nhận ra cùng khuôn mặt")
+        else:
+            flow["front"] = position
+        progress("")
+        chosen.append((sharp, aligned, emb))
+        if len(chosen) < len(STEPS):
+            flow["deadline"] = time.monotonic() + 8
+            return progress("Đã nhận mẫu. Chuyển sang bước tiếp theo.")
+        del enrollments[key]
+    elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
     status = "pending"
     with state_lock:
         if not verify_mobile_request(payload.session_id, payload.token):
@@ -683,7 +715,7 @@ def enroll_student(payload: EnrollRequest):
         db.upsert_student(sid, name, class_name, profile_status=status)
         for sharp, _, emb in chosen:
             db.add_embedding(sid, emb, sharp)
-        _save_face_preview(sid, chosen[0][1])
+        _save_face_enrollment_samples(sid, chosen)
 
     msg = (
         f"Đăng ký thành công {name} ({sid}) với {len(chosen)} mẫu nét!"
@@ -694,7 +726,7 @@ def enroll_student(payload: EnrollRequest):
         "ok": True,
         "samples_saved": len(chosen),
         "profile_status": status,
-        "best_sharpness": round(chosen[0][0], 1),
+        "best_sharpness": round(max(item[0] for item in chosen), 1),
         "elapsed_ms": elapsed_ms,
         "message": msg,
     }
@@ -714,14 +746,14 @@ def verify_checkin(payload: VerifyCheckinRequest):
     if session_id != current_session_id:
         return {"ok": False, "code": "QR_EXPIRED", "message": "Buổi học đã thay đổi. Vui lòng quét lại QR."}
 
-    student = db.get_student(sid)
-    if student is None:
+    student = db.get_student(sid) if sid else None
+    if sid and student is None:
         return {"ok": False, "code": "NOT_REGISTERED", "message": "MSSV chưa đăng ký khuôn mặt."}
-    if student.get("profile_status") != "active":
+    if student is not None and student.get("profile_status") != "active":
         return {"ok": False, "code": "PROFILE_PENDING", "message": "Hồ sơ đang chờ giảng viên duyệt."}
-    if student.get("class_name", "").strip() != current_class_name:
+    if student is not None and student.get("class_name", "").strip() != current_class_name:
         return {"ok": False, "code": "WRONG_CLASS", "message": "MSSV không thuộc lớp đang mở."}
-    if db.has_checked_in(session_id, sid):
+    if sid and db.has_checked_in(session_id, sid):
         return {
             "ok": True,
             "already_checked_in": True,
@@ -763,12 +795,20 @@ def verify_checkin(payload: VerifyCheckinRequest):
                 rejected_blur += 1
                 continue
 
-            matched, sim = face_engine.verify_1to1(emb, sid, gallery, SFACE_COSINE_THRESHOLD)
+            if sid:
+                matched, sim = face_engine.verify_1to1(emb, sid, gallery, SFACE_COSINE_THRESHOLD)
+                candidate_sid, candidate_name = (sid, student["full_name"]) if matched else (None, "Unknown")
+            else:
+                candidate_sid, candidate_name, sim = face_engine.match_embedding(
+                    emb, gallery
+                )
+                matched = candidate_sid is not None
             rgb = cv2.cvtColor(enh, cv2.COLOR_BGR2RGB)
             poses = pose_estimator.process(rgb)
             ear = float(poses[0].get("ear", 0.3)) if poses else None
             yaw = float(poses[0].get("yaw", 0.0)) if poses else None
-            frame_records.append({"sharp": sharp, "matched": matched, "sim": sim, "ear": ear, "yaw": yaw})
+            frame_records.append({"sharp": sharp, "matched": matched, "sid": candidate_sid,
+                                  "name": candidate_name, "sim": sim, "ear": ear, "yaw": yaw})
 
     elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
     if screen_spoof_hits >= 2:
@@ -789,7 +829,25 @@ def verify_checkin(payload: VerifyCheckinRequest):
         return {"ok": False, "code": code, "elapsed_ms": elapsed_ms, "message": msg}
 
     # 1. Tính nhất quán danh tính trên chính các frame hợp lệ (yêu cầu >= 60% frame khớp)
-    matched_frames = [r for r in frame_records if r["matched"]]
+    if not sid:
+        votes = {}
+        for record in frame_records:
+            if record["matched"]:
+                votes.setdefault(record["sid"], []).append(record)
+        sid, matched_frames = max(votes.items(), key=lambda item: len(item[1]), default=(None, []))
+        if not sid or len(matched_frames) / len(frame_records) < 0.6:
+            return {"ok": False, "code": "MISMATCH", "matched_frames": f"{len(matched_frames)}/{len(frame_records)}",
+                    "message": "Chưa nhận diện ổn định. Đưa một khuôn mặt vào khung hình rồi thử lại."}
+        second = sorted((len(rows) for key, rows in votes.items() if key != sid), reverse=True)
+        if second and len(matched_frames) - second[0] < 2:
+            return {"ok": False, "code": "AMBIGUOUS_FACE", "message": "Khuôn mặt chưa phân biệt rõ với hồ sơ khác. Hãy thử riêng từng người."}
+        student = db.get_student(sid)
+        if not student or student.get("profile_status") != "active" or student.get("class_name", "").strip() != current_class_name:
+            return {"ok": False, "code": "PROFILE_PENDING", "message": "Không tìm thấy hồ sơ đã duyệt trong lớp này."}
+        if db.has_checked_in(session_id, sid):
+            return {"ok": True, "already_checked_in": True, "message": f"{student['full_name']} đã điểm danh buổi này rồi."}
+    else:
+        matched_frames = [r for r in frame_records if r["matched"]]
     consistency = len(matched_frames) / len(frame_records)
     mean_sim = sum(r["sim"] for r in frame_records) / len(frame_records)
     best_sim = max(r["sim"] for r in frame_records)
