@@ -28,6 +28,8 @@ Giữ `models/yolo26n-head-person.pt` làm baseline: YOLO26n P2, class 0 Head, c
 
 Fine-tune trước đó từ candidate được mô tả ở [extended fine-tune benchmark](extended_finetune_benchmark.md). Thử nghiệm mới khởi tạo từ weights baseline, 8 epoch trên cùng 1.570 ảnh. Trên independent test tại 640, Person detection tăng nhưng counting accuracy giảm; Head precision/recall/mAP50 giảm dù counting accuracy tăng 1,7 điểm. Ở 960, Head precision/recall/mAP50 và counting accuracy đều kém hơn baseline; Person detection/counting accuracy nhích lên. Không đổi model mặc định. Checkpoint/dataset/ảnh giữ trong `.codex-build/`, không commit. Chi tiết A/B và validation-selected thresholds: [baseline initialized fine-tune](baseline_initialized_finetune.md).
 
+Thêm stress test Head trên SCUT-HEAD Part A: ở subset test 4–5 heads (27 ảnh), ngưỡng chọn từ 25 ảnh validation cho Precision 72,5%, Recall 54,5% và Counting Accuracy 62,8%. Toàn bộ test 500 ảnh cho Precision 81,1%, Recall 70,7% và Counting Accuracy 69,3%. Đây là Head-only dataset, không cho phép kết luận Person; xem [SCUT low-density benchmark](scut_head_low_density_benchmark.md).
+
 ## Lệnh chạy
 
 ```powershell
