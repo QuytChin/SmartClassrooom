@@ -33,7 +33,7 @@ class CameraRenderTests(unittest.TestCase):
                           att_info={"alert_level": alert, "status": status},
                           is_spoof=spoof, can_trust_id=trusted, sid_known=sid,
                           ref={"full_name": "PRIVATE_NAME", "similarity": .9},
-                          live_info={}, checked_in_students={"S1": {}},
+                          live_info={}, checked_in_students={"S1": {}}, debug_mode=False,
                           cv2=SimpleNamespace(rectangle=rectangle), frame=object())
                 exec(code, ns)
                 rectangle.assert_called_once()

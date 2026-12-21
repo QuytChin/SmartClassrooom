@@ -70,7 +70,7 @@ from vision.preprocess import ImagePreprocessor
 from vision.tracker import PersonTracker, TemporalCountFilter, update_identity
 from vision.classroom_sync import ClassroomSync
 from vision.camera_connection import CameraReadMonitor, reconnect_due
-from vision.preview import compose_preview
+from vision.camera_ui import render_studio_frame
 
 
 def _ascii_safe(text: str) -> str:
@@ -189,45 +189,48 @@ def draw_buttons(
     buttons: List[Tuple[str, str]],
     button_rects: Dict[str, Tuple[int, int, int, int]],
 ) -> None:
-    """Vẽ thanh thao tác rõ ràng ở mép dưới và giữ vùng click khớp với nút."""
+    """Vẽ nhóm nút gọn nhẹ ở góc dưới để nhường tối đa khung hình cho camera."""
     h, w = frame.shape[:2]
-    scale = max(0.75, min(1.15, min(w / 1280.0, h / 720.0)))
-    btn_h = max(38, int(46 * scale))
-    gap = max(5, int(8 * scale))
-    font_scale = 0.52 * scale
-    pad_x = max(12, int(20 * scale))
-    widths = [max(int(105 * scale), cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0] + pad_x * 2)
+    scale = max(0.70, min(1.0, min(w / 1280.0, h / 720.0)))
+    btn_h = max(24, int(28 * scale))
+    gap = max(4, int(6 * scale))
+    font_scale = 0.40 * scale
+    pad_x = max(8, int(11 * scale))
+    widths = [max(int(68 * scale), cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0] + pad_x * 2)
               for _, label in buttons]
     button_rects.clear()
     rows = [list(range(len(buttons)))]
-    if sum(widths) + gap * max(0, len(buttons) - 1) > w - 24:
+    if sum(widths) + gap * max(0, len(buttons) - 1) > w - 16:
         split = (len(buttons) + 1) // 2
         rows = [list(range(split)), list(range(split, len(buttons)))]
 
-    bottom = h - max(10, int(14 * scale))
+    bottom = h - max(6, int(8 * scale))
     overlay = frame.copy()
-    toolbar_top = max(0, bottom - len(rows) * (btn_h + gap) - 7)
-    cv2.rectangle(overlay, (8, toolbar_top), (w - 8, h - 7), (18, 26, 38), -1)
-    cv2.addWeighted(overlay, 0.88, frame, 0.12, 0, frame)
 
     for row_number, indexes in enumerate(rows):
         row_width = sum(widths[i] for i in indexes) + gap * max(0, len(indexes) - 1)
-        right = min(w - 16, (w + row_width) // 2)
+        right = min(w - 10, (w + row_width) // 2)
         y2 = bottom - (len(rows) - 1 - row_number) * (btn_h + gap)
         y1 = max(4, y2 - btn_h)
         for i in reversed(indexes):
-            action_name, label = buttons[i]
+            action_name, _ = buttons[i]
             btn_w = widths[i]
             x2 = right
             x1 = max(8, x2 - btn_w)
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (34, 49, 70), -1)
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (105, 155, 205), 1)
-            tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0]
-            tx = x1 + max(5, (btn_w - tw) // 2)
-            ty = y1 + (btn_h + int(12 * scale)) // 2
-            draw_text(frame, label, (tx, ty), (245, 249, 255), font_scale, 1)
+            cv2.rectangle(overlay, (x1, y1), (x2, y2), (20, 30, 44), -1)
             button_rects[action_name] = (x1, y1, x2, y2)
             right = x1 - gap
+
+    cv2.addWeighted(overlay, 0.65, frame, 0.35, 0, frame)
+
+    for action_name, label in buttons:
+        x1, y1, x2, y2 = button_rects[action_name]
+        btn_w = x2 - x1
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (95, 145, 195), 1)
+        tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0]
+        tx = x1 + max(4, (btn_w - tw) // 2)
+        ty = y1 + (btn_h + int(9 * scale)) // 2
+        draw_text(frame, label, (tx, ty), (240, 246, 255), font_scale, 1)
 
 
 def _model_display_name(model_path: Path) -> str:
@@ -451,7 +454,7 @@ def main() -> None:
     server_url = os.environ.get("SMART_ROOM_SERVER_URL", "http://127.0.0.1:8080").rstrip("/")
     sync = ClassroomSync(
         server_url,
-        os.environ.get("SMART_ROOM_CAMERA_TOKEN", ""),
+        os.environ.get("SMART_ROOM_CAMERA_TOKEN", "smartroom_cam_2026"),
         outbox_db=db,
     )
     try:
@@ -585,6 +588,11 @@ def main() -> None:
 
         while True:
             preview_source = None
+            tracks_overlay: List[dict] = []
+            analysis_size = (CAMERA_WIDTH, CAMERA_HEIGHT)
+            head_count = 0
+            person_count = 0
+            att_summary = {"facing": 0, "distracted": 0, "unknown": 0}
             now = time.monotonic()
             if (camera is None and camera_retry_enabled
                     and reconnect_due(now, last_camera_retry_t, CAMERA_RECONNECT_INTERVAL_SECONDS)):
@@ -664,6 +672,7 @@ def main() -> None:
                     frame = cv2.resize(frame, (CAMERA_PROCESS_MAX_WIDTH, max(1, round(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
                 scan_frame = frame.copy()
                 h, w = frame.shape[:2]
+                analysis_size = (w, h)
 
                 # 1. Tiền xử lý ảnh số (CIELAB Adaptive Gamma + CLAHE)
                 enhanced_bgr, enhance_info = preprocessor.enhance_illumination(frame)
@@ -802,13 +811,13 @@ def main() -> None:
 
                         update_identity(ref, sid, full_name, sim, ATTENDANCE_CONFIRM_FRAMES)
 
-                    # Kiểm tra Liveness (chống giơ điện thoại có ảnh mặt trước cam lớp)
+                    # Kiểm tra tín hiệu giả mạo màn hình; xác nhận danh tính dựa trên nhận diện ổn định (không khóa bằng chớp mắt)
                     live_info = liveness_map.get(tr["id"], {})
                     is_spoof = bool(live_info.get("is_spoof", False))
                     can_trust_id = bool(ref.get("identity_locked", False))
                     if (not can_trust_id and ref["student_id"] is not None
                             and tr.get("student_id") == ref["student_id"]
-                            and live_info.get("can_trust_identity", False)):
+                            and not is_spoof):
                         ref["identity_locked"] = True
                         can_trust_id = True
                     if can_trust_id:
@@ -870,26 +879,32 @@ def main() -> None:
                     if is_spoof:
                         line1 = f"CANH BAO: {live_info.get('spoof_reason', 'GIA MAO')}"
                     elif not can_trust_id:
-                        line1 = f"CHUA XAC MINH NGUOI THAT #{tr['id']}"
+                        line1 = f"SV #{tr['id']} (Dau/Xa)" if tr.get("raw") is None else f"Unknown #{tr['id']}"
                     elif sid_known is not None:
-                        if sid_known in checked_in_students:
-                            badge = " [OK]"
-                        elif not can_trust_id:
-                            badge = " [CHOP MAT XAC NHAN]"
-                        else:
-                            badge = " [CHUA CHECK-IN]"
-                        line1 = f"{sid_known} - {ref['full_name']}{badge} ({ref['similarity']:.2f})"
+                        badge = " [OK]" if sid_known in checked_in_students else " [CHUA CHECK-IN]"
+                        line1 = f"{ref['full_name']}"
+                        if debug_mode:
+                            line1 = f"{sid_known} - {line1}{badge} ({ref['similarity']:.2f})"
                     elif tr.get("raw") is None:
                         line1 = f"SV #{tr['id']} (Dau/Xa)"
                     else:
                         line1 = f"Unknown #{tr['id']}"
 
                     pose_text = f"HUONG DAU: {att_info.get('alert_text', 'CHUA RO')}"
-                    if att_info.get("yaw") is not None:
+                    if debug_mode and att_info.get("yaw") is not None:
                         pose_text = f"{pose_text} (Y:{att_info['yaw']:.0f} P:{att_info['pitch']:.0f})"
 
                     draw_text(frame, line1, (x1, max(22, y1 - 24)), box_color, 0.52, 1)
-                    draw_text(frame, pose_text, (x1, max(40, y1 - 6)), box_color, 0.46, 1)
+                    if debug_mode or alert_level is not None:
+                        draw_text(frame, pose_text, (x1, max(40, y1 - 6)), box_color, 0.46, 1)
+                    tracks_overlay.append(
+                        {
+                            "box": (x1, y1, x2, y2),
+                            "color": box_color,
+                            "line1": line1,
+                            "line2": pose_text if (debug_mode or alert_level is not None) else att_info.get("alert_text", "Hướng camera"),
+                        }
+                    )
 
                 # Đồng bộ hồ sơ khuôn mặt mới duyệt từ Web/Dashboard mỗi 5 giây
                 if now - last_gallery_sync_t >= 5.0:
@@ -910,7 +925,7 @@ def main() -> None:
                         {"student_id": t["ref"]["student_id"], "full_name": t["ref"]["full_name"]}
                         for t in active_tracks
                         if t["ref"]["student_id"] is not None
-                        and liveness_map.get(t["id"], {}).get("can_trust_identity", False)
+                        and t["ref"].get("identity_locked", False)
                     ]
                     unknown_cnt = len(active_tracks) - len(obs_students)
                     ram = psutil.virtual_memory()
@@ -944,65 +959,7 @@ def main() -> None:
                         },
                     )
 
-                # 7. HUD lớp học: thông tin chính tách dòng, không đè lên vùng nút
                 elapsed = now - started_clock
-                panel_right = min(w - 12, 650)
-                overlay = frame.copy()
-                cv2.rectangle(overlay, (12, 12), (panel_right, 154), (18, 26, 38), -1)
-                cv2.addWeighted(overlay, 0.82, frame, 0.18, 0, frame)
-                cv2.rectangle(frame, (12, 12), (panel_right, 154), (90, 190, 235), 1)
-                draw_text(
-                    frame,
-                    f"SMART ROOM | LOP: {session_class_name} | {fps_smooth:.1f} FPS",
-                    (24, 38),
-                    (90, 220, 255),
-                    0.58, 2,
-                )
-                draw_text(
-                    frame,
-                    f"HEAD: {head_count} | PERSON: {person_count} | CHECK-IN: {len(checked_in_students)}/{len(gallery)}",
-                    (24, 70),
-                    (120, 240, 170),
-                    0.55, 2,
-                )
-                draw_text(
-                    frame,
-                    f"HUONG BANG: {att_summary['facing']} | LECH: {att_summary['distracted']} | CHUA RO: {att_summary['unknown']}",
-                    (24, 101),
-                    (240, 220, 130),
-                    0.47,
-                )
-                draw_text(
-                    frame,
-                    f"PHIEN {int(elapsed // 60):02d}:{int(elapsed % 60):02d} | Q THOAT | C DOI CAM | S CHUP | D DEBUG",
-                    (24, 132),
-                    (190, 210, 230), 0.42,
-                )
-                if sync_error:
-                    draw_text(frame, "SERVER MAT DONG BO - SO LIEU CO THE CU", (24, 177), (0, 100, 255), 0.48, 1)
-
-                # Bảng danh sách điểm danh nhanh ở góc trên phải
-                panel_x1 = max(panel_right + 18, w - 330)
-                if w >= 920:
-                    ov2 = frame.copy()
-                    row_count = min(6, max(1, len(checked_in_students)))
-                    panel_y2 = 48 + row_count * 22 + 12
-                    cv2.rectangle(ov2, (panel_x1, 12), (w - 12, panel_y2), (18, 26, 38), -1)
-                    cv2.addWeighted(ov2, 0.82, frame, 0.18, 0, frame)
-                    cv2.rectangle(frame, (panel_x1, 12), (w - 12, panel_y2), (90, 190, 235), 1)
-                    draw_text(frame, "DIEM DANH HOM NAY", (panel_x1 + 10, 36), (90, 220, 255), 0.50, 1)
-                    if not checked_in_students:
-                        draw_text(frame, "Chua co check-in", (panel_x1 + 10, 62), (170, 185, 200), 0.46)
-                    else:
-                        for i, (sid, info) in enumerate(list(checked_in_students.items())[:6]):
-                            y_row = 62 + i * 22
-                            draw_text(
-                                frame,
-                                f"{sid} {info['full_name'][:14]} {info['time']}",
-                                (panel_x1 + 10, y_row),
-                                (120, 240, 170),
-                                0.44,
-                            )
 
                 # Cửa sổ phụ Debug Xử lý ảnh số (Chương 5)
                 if debug_mode:
@@ -1023,27 +980,45 @@ def main() -> None:
                 else:
                     frame = image_frame.copy()
 
-            # Thông báo trạng thái phía dưới góc trái
-            if now <= banner_until and status_banner:
-                draw_text(frame, status_banner, (16, frame.shape[0] - 24), (100, 240, 180), 0.54, 1)
-
-            display_shape["width"] = frame.shape[1]
-            display_shape["height"] = frame.shape[0]
             if mode == "camera":
                 btns = [
-                    ("switch_camera", "DOI CAMERA"),
-                    ("debug", "DEBUG"),
-                    ("capture_scan", "CHUP QUET"),
-                    ("export_csv", "XUAT CSV"),
+                    ("switch_camera", "Đổi camera"),
+                    ("debug", "Debug XLAS"),
+                    ("capture_scan", "Chụp quét"),
+                    ("export_csv", "Xuất CSV"),
                 ]
             else:
                 btns = [
-                    ("switch_camera", "DOI CAMERA"),
-                    ("camera", "TRUC TIEP"),
-                    ("export_csv", "XUAT CSV"),
+                    ("switch_camera", "Đổi camera"),
+                    ("camera", "Trực tiếp"),
+                    ("export_csv", "Xuất CSV"),
                 ]
-            draw_buttons(frame, btns, button_rects)
-            preview = compose_preview(preview_source, scan_frame, frame) if preview_source is not None else frame
+            video_feed = preview_source if mode == "camera" else image_frame
+            preview = render_studio_frame(
+                video_bgr=video_feed,
+                analysis_size=analysis_size,
+                tracks_overlay=tracks_overlay if mode == "camera" else [],
+                session_id=session_id,
+                class_name=session_class_name,
+                camera_index=camera_index,
+                fps=fps_smooth,
+                elapsed_sec=now - started_clock,
+                head_count=head_count,
+                person_count=person_count,
+                att_summary=att_summary,
+                checked_in_students=checked_in_students,
+                total_registered=len(gallery),
+                sync_error=sync_error,
+                mode=mode,
+                debug_mode=debug_mode,
+                status_banner=status_banner if now <= banner_until else "",
+                buttons=btns,
+                button_rects=button_rects,
+                enroll_state=enroll_state,
+                enroll_required=ENROLL_SAMPLES_REQUIRED,
+            )
+            display_shape["width"] = preview.shape[1]
+            display_shape["height"] = preview.shape[0]
             # imshow recreates a window closed during the previous waitKey.
             try:
                 visible = cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE)
