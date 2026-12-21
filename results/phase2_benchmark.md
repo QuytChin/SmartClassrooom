@@ -46,3 +46,17 @@ An FP32 OpenVINO export of the baseline loaded successfully with class names `{0
 - No project classroom video with ground truth was available. These results do not verify classroom camera performance, tracking accuracy over long occlusions, or counts for a real class of 50 students.
 - The public test is small and selected for exact person counts 4/5. It is useful for a controlled A/B check, not a population-level accuracy claim.
 - Per-image A/B CSV and JSON files, downloaded images and checkpoint remain under ignored `.codex-build/` and are not tracked.
+
+## Follow-up: NMS IoU sweep
+
+The inference path and threshold-sweep tool now accept an explicit NMS IoU. This was tested at 0.5, 0.6, 0.7 and 0.8 on the 59-image 4–5-person validation split, with confidence thresholds 0.35–0.50. At confidence 0.35, IoU 0.7 gave Person P/R/Counting Accuracy 53.8/52.6/70.9%, compared with 53.9/51.0/69.7% at IoU 0.5. Head was unchanged at confidence 0.42: P/R 79.9/79.9% and Counting Accuracy 79.7% for both IoU settings. No tested setting cleared all three Head thresholds on validation.
+
+The validation-selected thresholds (0.42 Head, 0.35 Person) were compared on the independent 100-image test split. At IoU 0.5, Head P/R/Counting Accuracy were 79.2/68.6/71.1%; Person were 54.6/44.4/68.2%. At IoU 0.7, Head were 78.8/68.6/71.2%; Person were 53.0/45.1/69.1%. Thus IoU 0.7 traded 1.6 points of Person precision for 0.7 points of recall and 0.9 points of counting accuracy, while Head precision fell slightly. The effect is too small and does not meet the 80% target; the shipped default remains unchanged at IoU 0.5. These are public still-image results, not classroom-camera verification. Full local sweep tables remain under ignored `.codex-build/results/`.
+
+## Follow-up: small-image tiling experiment
+
+The existing overlapping-crop path was experimentally triggered at 800 px width on the 1,024 px validation images (the app's current trigger is 1,600 px). This produced about 5.1 detector FPS versus 13.7 FPS for the full-frame sweep. Best sampled Head P/R/Counting Accuracy fell from 79.9/79.9/79.7% to 75.0/79.5/76.4%; Person fell from 53.9/51.0/69.7% to 47.9/49.0/68.9%. Tiling therefore did not improve this 4–5-person validation set and was not enabled. The experiment used a temporary in-process threshold override; app defaults and the 1,600 px trigger were unchanged. Results remain local under ignored `.codex-build/results/`.
+
+## Follow-up: confidence by predicted Head box size
+
+Because test Head boxes are smaller than train boxes, a validation-only sweep tried separate confidence thresholds for predicted Head boxes below/above area cutoffs of 0.5%, 1%, 2% and 3% of image area. Across 224 combinations, the best result tied the ordinary global threshold: P/R/Counting Accuracy 79.91/79.91/79.69% (minimum 79.69%). It did not reach 80% on all three metrics, so no size-conditioned confidence logic was added. Sweep data is local under ignored `.codex-build/results/head_size_confidence_sweep_val.json`.

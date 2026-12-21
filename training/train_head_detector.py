@@ -15,12 +15,18 @@ def main():
     parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--scale", type=float, default=0.5,
+                        help="Ultralytics RandomPerspective scale range; larger values add stronger zoom/crop variation.")
+    parser.add_argument("--mosaic", type=float, default=1.0,
+                        help="Mosaic probability in [0, 1].")
     parser.add_argument("--name", default="yolo26n_head_person_openimages_v1")
     args = parser.parse_args()
     if not args.data.is_file() or not args.model.is_file():
         parser.error("Thiếu dataset YAML hoặc weights khởi tạo.")
     if args.epochs < 1 or args.imgsz < 320 or args.batch < 1 or args.workers < 0:
         parser.error("epochs/batch phải dương; imgsz cần >=320; workers không âm.")
+    if not 0 <= args.scale <= 1.5 or not 0 <= args.mosaic <= 1:
+        parser.error("scale cần trong [0, 1.5], mosaic trong [0, 1].")
 
     torch.set_num_threads(min(12, torch.get_num_threads()))
     model = YOLO(str(args.model))
@@ -35,6 +41,8 @@ def main():
         seed=args.seed,
         deterministic=True,
         close_mosaic=min(3, max(1, args.epochs // 3)),
+        scale=args.scale,
+        mosaic=args.mosaic,
         cache=False,
         project=str(Path(".codex-build/training_runs").resolve()),
         name=args.name,

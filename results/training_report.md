@@ -36,3 +36,9 @@ Trên independent test ở ngưỡng 0,05, Person P/R/mAP50 tăng lên 42,6/73,6
 Thử nghiệm khởi tạo trực tiếp từ baseline, dùng lại 1.570 ảnh train/585 ảnh general validation, batch 2, CPU, seed 2026. Hai epoch đầy đủ mất 2.216 giây; process được dừng trong epoch 3 sau khi kết quả target validation không cho thấy cải thiện đồng thời cho Head và Person. Checkpoint epoch 2 lưu local trong `.codex-build/`, SHA-256 `512b38ef1ba7a77c0ec11bcaada6d6af38e2f87d97d12ec21e07a1aaf866d2c4`.
 
 Tại 960 px, ngưỡng được chọn trên 59 ảnh validation bằng cách tối đa hóa minimum của Precision, Recall và Counting Accuracy từng class. Trên independent test 100 ảnh, candidate Head P/R/Counting Accuracy là 69,9/64,2/67,35% so với baseline 82,0/66,4/72,23%. Person candidate là 57,7/57,3/66,85% so với baseline 53,7/45,3/67,65%. **Không thay baseline**. Bảng đầy đủ và phương pháp tại [960 px epoch-2 A/B](highres_finetune_epoch2.md).
+
+## Fine-tune 3 epoch với oversampling ảnh mật độ cao
+
+Khởi tạo từ baseline YOLO26n, 640 px, CPU, batch 4, seed 2026. Không tải thêm dữ liệu: tạo train list local từ 1.570 ảnh hiện có và lặp thêm một lần 618 ảnh có 4–8 person (2.188 lượt train); validation tổng quát giữ 585 ảnh. Run mất 2.018 giây. Checkpoint best lưu local, SHA-256 `e0c7e2f44b5b1e8841cd5e084c945ed3a5de004a0d23b2aaee9f71db89a84ae0`.
+
+Trên general validation, mAP50 gộp tăng nhẹ từ 52,3% epoch 1 lên 54,5% epoch 3. Trên 59 ảnh target validation 4–5 người, baseline Head P/R/Counting Accuracy là 79,91/79,91/79,69% tại conf 0,42; candidate là 77,06/76,71/78,50% tại conf 0,33. Person candidate tăng từ baseline 53,94/50,98/69,66% tại conf 0,35 lên 62,06/61,57/73,05% tại conf 0,21. Kết quả cho thấy trade-off rõ: Person tốt hơn nhưng Head suy giảm; không mở independent test cho candidate và không thay baseline. Tập test chính vẫn là holdout cho baseline, không dùng để chọn phương án này.

@@ -177,6 +177,7 @@ class PersonDetector:
         confidence=HEAD_SCORE_THRESHOLD,
         preprocess="adaptive",
         imgsz=640,
+        iou=0.5,
     ):
         height, width = rgb_frame.shape[:2]
         crops = [(0, 0, width, height)]
@@ -200,7 +201,7 @@ class PersonDetector:
                 cv2.cvtColor(tile, cv2.COLOR_RGB2BGR),
                 imgsz=imgsz,
                 conf=confidence,
-                iou=0.5,
+                iou=iou,
                 max_det=700,
                 verbose=False,
             )[0]

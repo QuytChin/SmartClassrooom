@@ -24,7 +24,7 @@ def parse_thresholds(value):
     return thresholds
 
 
-def sweep(data, split, model, thresholds, imgsz, limit=0):
+def sweep(data, split, model, thresholds, imgsz, limit=0, iou=0.5):
     root = Path(data)
     image_dir, label_dir = root / "images" / split, root / "labels" / split
     paths = sorted(path for path in image_dir.iterdir()
@@ -47,7 +47,7 @@ def sweep(data, split, model, thresholds, imgsz, limit=0):
             started = time.perf_counter()
             heads = detector.process(cv2.cvtColor(image, cv2.COLOR_BGR2RGB),
                                      confidence=min(thresholds), preprocess="original",
-                                     imgsz=imgsz)
+                                     imgsz=imgsz, iou=iou)
             inference_ms.append((time.perf_counter() - started) * 1000)
             predictions = {"head": heads, "person": list(detector.last_people)}
             for name in cached:
@@ -81,6 +81,7 @@ def sweep(data, split, model, thresholds, imgsz, limit=0):
     return {
         "dataset": str(root.resolve()), "split": split, "images": len(paths),
         "model": model, "imgsz": imgsz, "preprocess": "original",
+        "nms_iou": iou,
         "minimum_inference_confidence": min(thresholds),
         "mean_inference_ms": mean(inference_ms),
         "inference_fps": 1000 / mean(inference_ms), "results": results,
@@ -94,11 +95,15 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--thresholds", default="0.005,0.01,0.02,0.03,0.05,0.075,0.1,0.15,0.2,0.3,0.4,0.5")
     parser.add_argument("--imgsz", type=int, default=640)
+    parser.add_argument("--iou", type=float, default=0.5,
+                        help="Ultralytics NMS IoU threshold (0 < iou < 1).")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if not 0 < args.iou < 1:
+        parser.error("--iou must be between 0 and 1")
     thresholds = parse_thresholds(args.thresholds)
-    result = sweep(args.data, args.split, args.model, thresholds, args.imgsz, args.limit)
+    result = sweep(args.data, args.split, args.model, thresholds, args.imgsz, args.limit, args.iou)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.with_suffix(".json").write_text(
         json.dumps(result, indent=2) + "\n", encoding="utf-8"

@@ -327,6 +327,7 @@ class DetectorCheckpointPathTests(unittest.TestCase):
             self.assertEqual(heads, [((5, 5, 20, 20), 0.8)])
             self.assertEqual(detector.last_people, [((2, 2, 30, 38), 0.8)])
             yolo.return_value.predict.assert_called_once()
+            self.assertEqual(yolo.return_value.predict.call_args.kwargs["iou"], 0.5)
 
 
 if __name__ == "__main__":
