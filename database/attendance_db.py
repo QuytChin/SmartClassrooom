@@ -1,6 +1,8 @@
 """Quản lý cơ sở dữ liệu SQLite cho sinh viên, vector khuôn mặt và điểm danh chống trùng lặp."""
 
 import csv
+import hashlib
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -84,6 +86,7 @@ class AttendanceDB:
 
                 CREATE TABLE IF NOT EXISTS behavior_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT,
                     session_id INTEGER NOT NULL,
                     student_id TEXT,
                     track_id INTEGER DEFAULT 0,
@@ -104,6 +107,15 @@ class AttendanceDB:
                     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
                     FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS camera_outbox (
+                    outbox_key TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL CHECK(kind IN ('event', 'checkin')),
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_camera_outbox_kind_id
+                    ON camera_outbox(kind, created_at, outbox_key);
                 """
             )
             # Di chuyển schema an toàn cho DB cũ nếu thiếu cột source/note/profile_status
@@ -112,9 +124,71 @@ class AttendanceDB:
                 conn.execute("ALTER TABLE attendance_records ADD COLUMN source TEXT DEFAULT 'camera'")
             if "note" not in cols:
                 conn.execute("ALTER TABLE attendance_records ADD COLUMN note TEXT DEFAULT ''")
+            event_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(behavior_events)").fetchall()
+            }
+            if "event_id" not in event_cols:
+                conn.execute("ALTER TABLE behavior_events ADD COLUMN event_id TEXT")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_behavior_events_event_id "
+                "ON behavior_events(event_id) WHERE event_id IS NOT NULL"
+            )
             scols = {r["name"] for r in conn.execute("PRAGMA table_info(students)").fetchall()}
             if "profile_status" not in scols:
                 conn.execute("ALTER TABLE students ADD COLUMN profile_status TEXT DEFAULT 'active'")
+
+    @staticmethod
+    def _camera_outbox_key(kind: str, payload: dict) -> str:
+        if kind == "event":
+            event_id = str(payload.get("event_id") or "").strip()
+            if not event_id:
+                raise ValueError("Camera event requires event_id for durable retry")
+            return f"event:{event_id}"
+        if kind == "checkin":
+            session_id = int(payload["session_id"])
+            student_id = str(payload["student_id"]).strip()
+            return f"checkin:{session_id}:{student_id}"
+        raise ValueError("Unsupported camera outbox message kind")
+
+    def enqueue_camera_message(self, kind: str, payload: dict, limit: int = 64) -> bool:
+        """Persist one camera message; return False when its idempotency key exists."""
+        key = self._camera_outbox_key(kind, payload)
+        packed = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        now = datetime.now().isoformat(timespec="microseconds")
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM camera_outbox WHERE outbox_key=?", (key,)
+            ).fetchone()
+            if existing:
+                return False
+            count = conn.execute(
+                "SELECT COUNT(*) FROM camera_outbox WHERE kind=?", (kind,)
+            ).fetchone()[0]
+            if count >= limit:
+                raise OverflowError(f"Camera {kind} outbox is full")
+            conn.execute(
+                "INSERT INTO camera_outbox(outbox_key, kind, payload_json, created_at) "
+                "VALUES (?, ?, ?, ?)", (key, kind, packed, now)
+            )
+        return True
+
+    def list_camera_messages(self, kind: str, limit: int = 64) -> List[dict]:
+        if kind not in {"event", "checkin"}:
+            raise ValueError("Unsupported camera outbox message kind")
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM camera_outbox WHERE kind=? "
+                "ORDER BY created_at, outbox_key LIMIT ?", (kind, limit)
+            ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
+
+    def delete_camera_message(self, kind: str, payload: dict) -> bool:
+        key = self._camera_outbox_key(kind, payload)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM camera_outbox WHERE outbox_key=? AND kind=?", (key, kind)
+            )
+            return cursor.rowcount > 0
 
     def upsert_student(
         self,
@@ -158,20 +232,25 @@ class AttendanceDB:
             cur = conn.execute("DELETE FROM students WHERE student_id = ?", (student_id.strip(),))
             return cur.rowcount > 0
 
-    def get_gallery_signature(self) -> Tuple[int, int]:
-        """Trả về (số sinh viên active, tổng số embedding) để camera lớp biết khi nào cần reload."""
+    def get_gallery_signature(self, class_name: Optional[str] = None) -> Tuple[int, int, str]:
+        """Return a class-scoped active gallery signature for camera refresh checks."""
         with self._connect() as conn:
-            s_cnt = conn.execute(
-                "SELECT COUNT(*) FROM students WHERE profile_status = 'active'"
-            ).fetchone()[0]
-            e_cnt = conn.execute(
-                """
-                SELECT COUNT(*) FROM face_embeddings e
-                JOIN students s ON s.student_id = e.student_id
+            query = """
+                SELECT s.student_id, COUNT(e.id) AS embedding_count
+                FROM students s
+                LEFT JOIN face_embeddings e ON e.student_id = s.student_id
                 WHERE s.profile_status = 'active'
-                """
-            ).fetchone()[0]
-        return int(s_cnt), int(e_cnt)
+            """
+            args = ()
+            if class_name is not None:
+                query += " AND s.class_name = ?"
+                args = (class_name.strip(),)
+            query += " GROUP BY s.student_id ORDER BY s.student_id"
+            rows = conn.execute(query, args).fetchall()
+        digest = hashlib.sha256(
+            "\0".join(f"{row['student_id']}:{row['embedding_count']}" for row in rows).encode("utf-8")
+        ).hexdigest()
+        return len(rows), sum(int(row["embedding_count"]) for row in rows), digest
 
     def add_embedding(self, student_id: str, embedding: np.ndarray, sharpness: float = 0.0) -> None:
         vec = np.asarray(embedding, dtype=np.float32).reshape(-1)
@@ -185,18 +264,26 @@ class AttendanceDB:
                 (student_id.strip(), vec.tobytes(), float(sharpness), now),
             )
 
-    def load_gallery(self, only_active: bool = True) -> Dict[str, dict]:
-        """Tải toàn bộ sinh viên (mặc định chỉ hồ sơ đã duyệt) và vector 128D vào RAM."""
+    def load_gallery(
+        self, only_active: bool = True, class_name: Optional[str] = None
+    ) -> Dict[str, dict]:
+        """Load approved face embeddings, optionally limited to one classroom."""
         gallery: Dict[str, dict] = {}
         query = """
             SELECT s.student_id, s.full_name, s.class_name, s.profile_status, e.embedding
             FROM students s
             JOIN face_embeddings e ON s.student_id = e.student_id
         """
+        filters, args = [], []
         if only_active:
-            query += " WHERE s.profile_status = 'active'"
+            filters.append("s.profile_status = 'active'")
+        if class_name is not None:
+            filters.append("s.class_name = ?")
+            args.append(class_name.strip())
+        if filters:
+            query += " WHERE " + " AND ".join(filters)
         with self._connect() as conn:
-            rows = conn.execute(query).fetchall()
+            rows = conn.execute(query, args).fetchall()
         for row in rows:
             sid = row["student_id"]
             vec = np.frombuffer(row["embedding"], dtype=np.float32).copy()
@@ -213,17 +300,20 @@ class AttendanceDB:
             entry["embeddings"].append(vec)
         return gallery
 
-    def list_students(self) -> List[dict]:
+    def list_students(self, class_name: Optional[str] = None) -> List[dict]:
+        class_filter = "WHERE s.class_name = ?" if class_name is not None else ""
+        args = (class_name.strip(),) if class_name is not None else ()
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT s.student_id, s.full_name, s.class_name, s.profile_status,
                        COUNT(e.id) AS sample_count, s.created_at
                 FROM students s
                 LEFT JOIN face_embeddings e ON s.student_id = e.student_id
+                {class_filter}
                 GROUP BY s.student_id
                 ORDER BY CASE WHEN s.profile_status = 'pending' THEN 0 ELSE 1 END, s.student_id
-                """
+                """, args
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -293,6 +383,31 @@ class AttendanceDB:
             ).fetchone()
         return dict(row) if row else None
 
+    def get_latest_session(self) -> Optional[dict]:
+        """Return the most recent session, including its persisted open/closed state."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM sessions ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_session_summary(self, session_id: int) -> Optional[dict]:
+        """Return aggregate session counts without exposing student-level records."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT s.id AS session_id, s.started_at, s.ended_at,
+                       (SELECT COUNT(*) FROM attendance_records a WHERE a.session_id = s.id)
+                           AS attendance_count,
+                       (SELECT COUNT(*) FROM behavior_events b WHERE b.session_id = s.id)
+                           AS behavior_event_count
+                FROM sessions s
+                WHERE s.id = ?
+                """,
+                (int(session_id),),
+            ).fetchone()
+        return dict(row) if row else None
+
     def log_behavior_event(
         self,
         session_id: int,
@@ -300,29 +415,40 @@ class AttendanceDB:
         duration_sec: float = 0.0,
         student_id: Optional[str] = None,
         track_id: int = 0,
-    ) -> None:
+        event_id: Optional[str] = None,
+    ) -> bool:
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with self._connect() as conn:
-            conn.execute(
+            cur = conn.execute(
                 """
-                INSERT INTO behavior_events (session_id, student_id, track_id, event_type, duration_sec, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO behavior_events
+                    (event_id, session_id, student_id, track_id, event_type, duration_sec, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (int(session_id), student_id, int(track_id), event_type, round(float(duration_sec), 1), now),
+                (event_id, int(session_id), student_id, int(track_id), event_type,
+                 round(float(duration_sec), 1), now),
             )
+            return cur.rowcount > 0
 
-    def get_behavior_events(self, session_id: int, limit: int = 30) -> List[dict]:
+    def get_behavior_events(
+        self, session_id: int, limit: int = 30, class_name: Optional[str] = None
+    ) -> List[dict]:
+        class_filter = " AND (s.class_name = ? OR b.student_id IS NULL)" if class_name is not None else ""
+        args = (int(session_id), class_name.strip(), int(limit)) if class_name is not None else (
+            int(session_id), int(limit)
+        )
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT b.id, b.student_id, COALESCE(s.full_name, 'Unknown') AS full_name,
                        b.track_id, b.event_type, b.duration_sec, b.created_at
                 FROM behavior_events b
                 LEFT JOIN students s ON b.student_id = s.student_id
                 WHERE b.session_id = ?
+                {class_filter}
                 ORDER BY b.id DESC LIMIT ?
                 """,
-                (int(session_id), int(limit)),
+                args,
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -347,17 +473,22 @@ class AttendanceDB:
             )
             return int(cur.lastrowid)
 
-    def list_manual_requests(self, session_id: int) -> List[dict]:
+    def list_manual_requests(
+        self, session_id: int, class_name: Optional[str] = None
+    ) -> List[dict]:
+        class_filter = " AND s.class_name = ?" if class_name is not None else ""
+        args = (int(session_id), class_name.strip()) if class_name is not None else (int(session_id),)
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT m.id, m.student_id, s.full_name, m.reason, m.status, m.created_at
                 FROM manual_requests m
                 JOIN students s ON m.student_id = s.student_id
                 WHERE m.session_id = ? AND m.status = 'pending'
+                {class_filter}
                 ORDER BY m.id ASC
                 """,
-                (int(session_id),),
+                args,
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -405,18 +536,23 @@ class AttendanceDB:
                 (1 if add_event else 0, float(add_seconds), int(session_id), student_id),
             )
 
-    def get_session_attendance(self, session_id: int) -> List[dict]:
+    def get_session_attendance(
+        self, session_id: int, class_name: Optional[str] = None
+    ) -> List[dict]:
+        class_filter = " AND s.class_name = ?" if class_name is not None else ""
+        args = (int(session_id), class_name.strip()) if class_name is not None else (int(session_id),)
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT a.student_id, s.full_name, a.checked_in_at, a.status,
-                       a.similarity, a.inattentive_events, a.inattentive_seconds
+                       a.similarity, a.inattentive_events, a.inattentive_seconds,
+                       a.source, a.note
                 FROM attendance_records a
                 JOIN students s ON a.student_id = s.student_id
-                WHERE a.session_id = ?
+                WHERE a.session_id = ?{class_filter}
                 ORDER BY a.checked_in_at ASC
                 """,
-                (int(session_id),),
+                args,
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -434,12 +570,14 @@ class AttendanceDB:
             safe_class = "".join(c if c.isalnum() or c in "-_" else "_" for c in class_name)
             csv_path = output_dir / f"diem_danh_{safe_class}_s{session_id}_{stamp}.csv"
 
-            records = self.get_session_attendance(session_id)
+            records = self.get_session_attendance(session_id, class_name)
             fields = [
                 "mssv",
                 "ho_ten",
                 "thoi_gian_diem_danh",
                 "trang_thai",
+                "nguon_diem_danh",
+                "ghi_chu",
                 "do_tuong_dong",
                 "so_lan_mat_tap_trung",
                 "tong_giay_mat_tap_trung",
@@ -454,6 +592,8 @@ class AttendanceDB:
                             "ho_ten": r["full_name"],
                             "thoi_gian_diem_danh": r["checked_in_at"],
                             "trang_thai": r["status"],
+                            "nguon_diem_danh": r.get("source") or "unknown",
+                            "ghi_chu": r.get("note") or "",
                             "do_tuong_dong": f"{r['similarity']:.3f}",
                             "so_lan_mat_tap_trung": r["inattentive_events"],
                             "tong_giay_mat_tap_trung": round(r["inattentive_seconds"], 1),

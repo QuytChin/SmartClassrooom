@@ -1,7 +1,9 @@
-# iPhone/Camo benchmark
+# iPhone/Camo camera smoke
 
-**Trạng thái: NOT RUN.** Goal yêu cầu hoàn tất webcam laptop trước khi chuyển sang Camo; chưa có video Camo 4–5 người được gán ground truth trong dữ liệu hiện tại.
+**Trạng thái: kết nối và pipeline đã smoke test; benchmark lớp học chưa chạy.**
 
-SMART ROOM hỗ trợ chọn camera kế tiếp bằng phím `C`; `CAMERA_CLASSROOM_GUIDE.md` có quy trình kết nối Camo. Chưa đo input resolution, detector FPS, processing FPS, CPU/RAM hoặc P/R/count accuracy qua Camo nên không tuyên bố pipeline iPhone đã benchmark.
+Camo Studio 2.10.2 nhận iPhone và hiển thị preview. OpenCV DirectShow mở camera ảo index 1 ở 1280×720. SMART ROOM chạy với `SMART_ROOM_CAMERA_INDEX=1` cùng backend tạm trên SQLite; server nhận 171 observation HTTP 200 tại mốc ghi nhận. Không lưu frame hoặc video.
 
-Khi laptop webcam pilot đã có ground truth, đo lại cùng resolution/ánh sáng/cảnh, ghi rõ Camo camera index, dropped frames, latency và tách detector FPS với processing FPS. Không lưu hoặc commit video riêng tư nếu chưa được phép.
+Lượt này xác nhận đường truyền iPhone → Camo Studio → SMART ROOM và API telemetry. Cảnh thử có một người, không có ground truth; chưa đo P/R/count accuracy, detector FPS, processing FPS, độ rớt frame hoặc hiệu năng trong lớp. Không dùng số liệu này như benchmark lớp học.
+
+Để đánh giá lớp, cần clip 4–5 người được phép sử dụng, nhãn Head/Person độc lập và split theo phiên quay. Ghi rõ camera index, resolution, latency, FPS detector/processing và dropped frames; không lưu/commit media riêng tư nếu chưa được phép.

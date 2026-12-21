@@ -5,21 +5,59 @@ import json
 import queue
 import threading
 import time
+import uuid
+import urllib.error
 import urllib.request
 
 
+def _describe_http_error(error):
+    """Summarize server validation errors without echoing submitted field values."""
+    code = getattr(error, "code", None)
+    try:
+        response = json.loads(error.read(8192).decode("utf-8"))
+        detail = response.get("detail") if isinstance(response, dict) else None
+        if isinstance(detail, list):
+            items = []
+            for item in detail[:8]:
+                if not isinstance(item, dict):
+                    continue
+                location = ".".join(str(part) for part in item.get("loc", []))
+                message = str(item.get("msg", "invalid value"))[:120]
+                items.append(f"{location}: {message}" if location else message)
+            if items:
+                return f"HTTP {code}: " + "; ".join(items)
+        if isinstance(detail, str):
+            return f"HTTP {code}: {detail[:200]}"
+    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError, OSError):
+        pass
+    return f"HTTP {code}" if code is not None else str(error)
+
+
 class ClassroomSync:
-    def __init__(self, server_url, token=""):
+    def __init__(self, server_url, token="", outbox_db=None):
         self.server_url = server_url.rstrip("/")
         self.token = token
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._events = queue.Queue(maxsize=64)
         self._checkins = queue.Queue(maxsize=64)
+        self._pending_event = None
+        self._pending_checkin = None
+        self._pending_retry_at = {"_pending_event": 0.0, "_pending_checkin": 0.0}
+        self._pending_retry_attempts = {"_pending_event": 0, "_pending_checkin": 0}
         self._observation = None
         self._state = None
         self._error = ""
         self._thread = None
+        self._outbox_db = outbox_db
+
+    def _restore_outbox(self):
+        if self._outbox_db is None:
+            return
+        for kind, queue_name in (("event", "_events"), ("checkin", "_checkins")):
+            work_queue = getattr(self, queue_name)
+            for payload in self._outbox_db.list_camera_messages(kind, work_queue.maxsize):
+                work_queue.put_nowait(payload)
 
     def _request(self, path, payload=None):
         data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -36,8 +74,9 @@ class ClassroomSync:
 
     def connect(self):
         # Fail before opening the camera rather than creating another session.
-        state = self._request("/api/dashboard")
+        state = self._request("/api/camera/state")
         int(state["session"]["id"])
+        self._restore_outbox()
         with self._lock:
             self._state = state
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -54,17 +93,96 @@ class ClassroomSync:
             self._observation = copy.deepcopy(payload)
 
     def event(self, payload):
+        payload = copy.deepcopy(payload)
+        payload.setdefault("event_id", uuid.uuid4().hex)
         try:
-            self._events.put_nowait(copy.deepcopy(payload))
+            if self._outbox_db is not None and not self._outbox_db.enqueue_camera_message(
+                "event", payload, self._events.maxsize
+            ):
+                return
+            self._events.put_nowait(payload)
+        except OverflowError:
+            with self._lock:
+                self._error = "Hang doi su kien day; mot su kien chua duoc gui"
         except queue.Full:
             with self._lock:
                 self._error = "Hang doi su kien day; mot su kien chua duoc gui"
+        except Exception as error:
+            with self._lock:
+                self._error = f"Khong luu duoc event vao outbox: {error}"
 
     def checkin(self, payload):
         try:
-            self._checkins.put_nowait(copy.deepcopy(payload))
+            payload = copy.deepcopy(payload)
+            if self._outbox_db is not None and not self._outbox_db.enqueue_camera_message(
+                "checkin", payload, self._checkins.maxsize
+            ):
+                return
+            self._checkins.put_nowait(payload)
+        except OverflowError:
+            with self._lock:
+                self._error = "Hang doi diem danh day; mot yeu cau chua duoc gui"
         except queue.Full:
-            pass
+            with self._lock:
+                self._error = "Hang doi diem danh day; mot yeu cau chua duoc gui"
+        except Exception as error:
+            with self._lock:
+                self._error = f"Khong luu duoc diem danh vao outbox: {error}"
+
+    def _send_pending(self, queue_name, pending_name, path):
+        pending = getattr(self, pending_name)
+        work_queue = getattr(self, queue_name)
+        if pending is None:
+            try:
+                pending = work_queue.get_nowait()
+            except queue.Empty:
+                return
+            setattr(self, pending_name, pending)
+        if time.monotonic() < self._pending_retry_at[pending_name]:
+            return
+        try:
+            self._request(path, pending)
+        except urllib.error.HTTPError as error:
+            # A stale session, bad payload, or denied request will not recover
+            # by retrying. Network failures and server errors keep the same
+            # item pending; event_id and the attendance uniqueness key make
+            # retries safe after an ambiguous timeout.
+            if 400 <= error.code < 500 and error.code != 429:
+                work_queue.task_done()
+                self._ack_outbox(pending_name, pending)
+                setattr(self, pending_name, None)
+                self._pending_retry_at[pending_name] = 0.0
+                self._pending_retry_attempts[pending_name] = 0
+                if error.code != 409:  # Expected when a session changed while the item was queued.
+                    with self._lock:
+                        self._error = f"Server tu choi {path}: HTTP {error.code}"
+                return
+            self._defer_pending(pending_name)
+            raise
+        except Exception:
+            self._defer_pending(pending_name)
+            raise
+        work_queue.task_done()
+        self._ack_outbox(pending_name, pending)
+        setattr(self, pending_name, None)
+        self._pending_retry_at[pending_name] = 0.0
+        self._pending_retry_attempts[pending_name] = 0
+
+    def _ack_outbox(self, pending_name, payload):
+        if self._outbox_db is None:
+            return
+        kind = "event" if pending_name == "_pending_event" else "checkin"
+        try:
+            self._outbox_db.delete_camera_message(kind, payload)
+        except Exception as error:
+            with self._lock:
+                self._error = f"Loi xoa item outbox da gui: {error}"
+
+    def _defer_pending(self, pending_name):
+        attempts = self._pending_retry_attempts[pending_name] + 1
+        self._pending_retry_attempts[pending_name] = attempts
+        delay = min(0.25 * (2 ** min(attempts - 1, 5)), 5.0)
+        self._pending_retry_at[pending_name] = time.monotonic() + delay
 
     def _run(self):
         next_poll = 0.0
@@ -72,33 +190,26 @@ class ClassroomSync:
             try:
                 if time.monotonic() >= next_poll:
                     next_poll = time.monotonic() + 2.0
-                    state = self._request("/api/dashboard")
+                    state = self._request("/api/camera/state")
                     with self._lock:
                         self._state = state
-                        self._error = ""
+                        if self._error.startswith("Loi dong bo camera:"):
+                            self._error = ""
                 with self._lock:
                     observation = self._observation
                     self._observation = None
                 if observation is not None:
                     self._request("/api/camera/observation", observation)
-                try:
-                    event = self._events.get_nowait()
-                except queue.Empty:
-                    event = None
-                if event is not None:
-                    # No blind retry: without durable event IDs an uncertain
-                    # response must not result in duplicate behavior records.
-                    self._request("/api/camera/event", event)
-                try:
-                    ci = self._checkins.get_nowait()
-                except queue.Empty:
-                    ci = None
-                if ci is not None:
-                    self._request("/api/camera/checkin", ci)
+                self._send_pending("_events", "_pending_event", "/api/camera/event")
+                self._send_pending("_checkins", "_pending_checkin", "/api/camera/checkin")
             except Exception as error:
+                message = (
+                    _describe_http_error(error)
+                    if isinstance(error, urllib.error.HTTPError) else str(error)
+                )
                 with self._lock:
-                    self._error = f"Loi dong bo camera: {error}"
-                print(f"[CAMERA SYNC] {error}")
+                    self._error = f"Loi dong bo camera: {message}"
+                print(f"[CAMERA SYNC] {message}")
             self._stop.wait(0.1)
 
     def close(self):

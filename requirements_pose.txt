@@ -1,2 +1,2 @@
+# Legacy alias for the complete runtime dependency set.
 -r requirements_demo.txt
-mediapipe==1.5.0

@@ -5,7 +5,7 @@ Demo cục bộ để phát hiện và đếm Head/Person riêng trong webcam/vi
 ## Môi trường
 
 - Windows 11, Python 3.12 (môi trường hiện tại).
-- Cài dependency trong môi trường ảo: `python -m venv .venv`, sau đó kích hoạt môi trường và chạy `python -m pip install -r requirements_demo.txt`.
+- Cài dependency đầy đủ cho detector, SMART ROOM server/camera và head pose trong môi trường ảo: `python -m venv .venv`, sau đó kích hoạt môi trường và chạy `python -m pip install -r requirements_demo.txt`. Gói OpenCV contrib cung cấp FaceRecognizerSF; MediaPipe được server dùng cho xác minh blink và ước lượng pose. Trên Windows Python 3.12, nếu cài mới cần thời gian tải các wheel MediaPipe/OpenCV.
 - CLI mặc định dùng `models/yolo26n-head-person.pt`, checkpoint YOLO26n hai lớp Head/Person huấn luyện trên CrowdHuman. Mỗi frame gọi model một lần; Head và Person có tracker/count filter độc lập và không cộng hai count với nhau.
 
 ## Chạy
@@ -80,7 +80,7 @@ Mặc định `--smoothing tracked --median-window 7` lấy trung vị số đ�
 
 ## Hướng đầu thử nghiệm
 
-Chạy trong môi trường riêng nếu cần MediaPipe. MediaPipe 1.5.0 kéo thêm opencv-contrib-python, còn Ultralytics dùng opencv-python. Môi trường thử nghiệm có cả hai bản 5.1.0.95. Hướng dẫn cài sạch ở trên áp dụng cho luồng đếm.
+SMART ROOM backend dùng MediaPipe cho hướng đầu và kiểm tra chuỗi chớp mắt; detector `demo_lop_hoc.py` có thể chạy mà không bật `--pose`. `opencv-contrib-python` cung cấp FaceRecognizerSF; Ultralytics cũng khai báo `opencv-python`, nên cài sạch có thể đặt cả hai wheel cùng phiên bản. Môi trường Python 3.12 sạch đã xác nhận `cv2.FaceRecognizerSF_create`, import app và khởi động API. `requirements_pose.txt` vẫn được giữ làm alias tương thích cho môi trường chỉ chạy luồng pose.
 
 ```powershell
 py -3.12 -m venv .venv-pose
@@ -109,7 +109,7 @@ Hai clip hiệu chuẩn do người dùng chuẩn bị, mỗi clip một ngườ
 - Bảng theo dõi agents: [tools/README.md](tools/README.md); trạng thái được worker cập nhật thủ công.
 - Hướng đầu chưa có accuracy/macro-F1 trên nhãn hướng. Độ phủ ghép mặt thấp trên SCUT, xem `results/pose.md`.
 - Kết quả YOLO11 trong `results/` là benchmark lịch sử; runtime đã chuyển sang checkpoint YOLO26n Head/Person. MOT17-09 là phố ngoài trời, không thay thế video lớp.
-- Hiện có code và báo cáo phân tích Markdown. Slide, DOCX/PDF và ZIP được hoãn theo chỉ đạo hiện tại của người dùng.
+- Báo cáo DOCX/PDF hiện còn nội dung phiên bản YOLO11 cũ và cần cập nhật; slide chưa có. Các kết quả Markdown dưới `results/` phản ánh benchmark YOLO26n mới hơn. Chưa đóng gói ZIP.
 - Không suy luận sự tập trung, cảm xúc, ý định hoặc danh tính.
 
 Tiến độ và blocker được ghi trong [docs/project_status.md](docs/project_status.md). Quy trình đánh giá xem [docs/evaluation_protocol.md](docs/evaluation_protocol.md) và [docs/labeling_protocol.md](docs/labeling_protocol.md).
@@ -118,7 +118,9 @@ Tiến độ và blocker được ghi trong [docs/project_status.md](docs/projec
 
 SMART ROOM có hai luồng: sinh viên đăng ký khuôn mặt/check-in trên điện thoại; camera lớp đếm đầu, nhận diện tên từ hồ sơ đã duyệt trong database local và quan sát hướng đầu. Điện thoại có thể làm camera lớp qua Camo.
 
-Chạy ba terminal theo [hướng dẫn SMART ROOM](CAMERA_CLASSROOM_GUIDE.md): server, Cloudflare Tunnel cho điện thoại, rồi camera lớp. Dashboard: `http://localhost:8080/dashboard`. Giữ server, tunnel, Camo Studio và camera mở trong lúc thử. Camera mặc định chỉ quan sát; check-in chính thức qua điện thoại. Camera không kết luận mức tập trung từ hướng đầu.
+Ghép Camo Studio với điện thoại rồi nhấp đúp `START_SMART_ROOM.cmd` trên Windows. Dashboard tự mở tại `http://127.0.0.1:8080/dashboard`. Đăng nhập bằng `teacher` và mật khẩu tạm trong cửa sổ lệnh. Giữ cửa sổ lệnh mở khi dùng app. Nhấn Q trong cửa sổ camera để thoát. Dữ liệu được lưu tại `outputs/smart_room.db`.
+
+Xem [hướng dẫn SMART ROOM](CAMERA_CLASSROOM_GUIDE.md) để đổi camera hoặc cấu hình HTTPS cho điện thoại quét QR. Camera mặc định chỉ quan sát và không kết luận mức tập trung từ hướng đầu.
 
 Mặc định SMART ROOM nạp PyTorch baseline. Có thể thử OpenVINO export local bằng PowerShell trước khi chạy app:
 
@@ -128,6 +130,17 @@ python smart_room.py
 ```
 
 Đây là runtime tùy chọn, weights mặc định không đổi. Export OpenVINO không được commit; xem throughput/RAM steady-state trong [laptop benchmark](results/laptop_benchmark.md).
+
+Có thể bật detector YOLO26n Person chuyên biệt đã train cục bộ; Head vẫn chạy bằng model hai lớp hiện tại. Cấu hình này chạy thêm một lượt suy luận Person và mặc định dùng ngưỡng 0.23 ở 640 px. Checkpoint thử nghiệm nằm trong thư mục bị Git ignore:
+
+```powershell
+$env:SMART_ROOM_PERSON_MODEL = ".\runs\detect\.codex-build\training_runs\yolo26n_person_only_coco_oi_e4_640_lr5e6_v1\weights\best.pt"
+$env:SMART_ROOM_PERSON_CONF = "0.23"
+$env:SMART_ROOM_PERSON_IMAGE_SIZE = "640"
+.\.venv\Scripts\python.exe smart_room.py
+```
+
+Bỏ `SMART_ROOM_PERSON_MODEL` để trở về luồng một model mặc định. Không đưa checkpoint này vào Git.
 
 Server in admin token và camera token khi khởi động nếu chưa đặt biến môi trường. Không chia sẻ hoặc commit token. Nhận diện danh tính chỉ dùng hồ sơ đã đăng ký/được duyệt trong database; không dùng mặt tải từ Internet. Có thể đặt `SMART_ROOM_HEAD_MODEL` để dùng checkpoint detector đã train trên máy.
 
@@ -150,4 +163,4 @@ Dashboard camera lớp hiển thị Head Count, Person Count, ngưỡng confiden
 - [Camo/iPhone](results/iphone_camo_benchmark.md)
 - [Final acceptance](results/final_acceptance.md)
 
-Trên holdout public test, baseline Head Precision vượt 80% riêng lẻ ở imgsz 960/conf 0.44; Recall tại đó là 68.4%. Chưa class nào đạt đồng thời Precision, Recall và Counting Accuracy 80%. Webcam 4–5 người, video lớp thật và Camo chưa được xác nhận. Xem [phase 2 benchmark](results/phase2_benchmark.md) và [fine-tune mở rộng](results/extended_finetune_benchmark.md) để biết cấu hình, protocol và so sánh threshold.
+Trên holdout public test, baseline Head Precision vượt 80% riêng lẻ ở imgsz 960/conf 0.44; Recall tại đó là 68.4%. Chưa class nào đạt đồng thời Precision, Recall và Counting Accuracy 80%. Webcam 4–5 người và video lớp thật chưa được xác nhận; Camo mới qua smoke kết nối với một người, chưa có ground truth. Xem [phase 2 benchmark](results/phase2_benchmark.md) và [fine-tune mở rộng](results/extended_finetune_benchmark.md) để biết cấu hình, protocol và so sánh threshold.

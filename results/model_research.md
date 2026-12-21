@@ -11,6 +11,7 @@ Cập nhật 21/12/2026. Mục tiêu là đạt ít nhất 80% riêng cho Precis
 | Fine-tune mật độ cao, 3 epoch | Person mAP50 46,3% và Recall 70,2% ở confidence 0,05; Head mAP50 64,2%. Counting Accuracy trên holdout thấp hơn baseline cho cả hai lớp. | Không chọn làm default. |
 | YOLO26s COCO Person | Trên validation Open Images chung, P/R cao nhất trong threshold sweep lần lượt khoảng 58,3%/67,2% tại conf 0,50. Trên target val 4–5 người, P/R tốt nhất khoảng 73,7%/73,7% tại conf 0,40. | Person-only comparator; không phát hiện Head, không thay model hai lớp. |
 | YOLOv8s head-only | Quick screen 100 ảnh validation: Head P 37,0%, R 40,2%, mAP50 33,4%, Count Accuracy 41,0%, 11,8 ảnh/s. | Kém baseline trong phép screen nhỏ; không tiếp tục. |
+| YOLO26n Person specialist E5 | Một epoch bổ sung từ E4 trên 2.570 ảnh Person-labeled; ngưỡng 0,23 chọn từ validation 59 ảnh. Holdout Person P/R/Counting Accuracy = 64,6/56,9/72,7%; Head baseline không đổi. | Vẫn xa 80%; chỉ nhích nhỏ so E4 nên không thay E4 optional specialist hay default. Chi tiết: [E5 report](person_specialist_e5.md). |
 | OpenVINO FP32 export của baseline | Cùng trọng số/model classes. Sau 10 ảnh warm-up và đo 100 ảnh: 49,1 ảnh/s median latency 19,2 ms; peak RSS khoảng 955 MB. | Backend CPU khả thi và nhanh hơn trong đo steady-state; không đổi model/weights. Export còn local, chưa đo GUI/Camo end-to-end. |
 
 ## Nguồn và license

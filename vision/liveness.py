@@ -80,11 +80,14 @@ def verify_true_blink_sequence(ears: List[float]) -> Tuple[bool, dict]:
     has_closed = ear_min <= BLINK_MAX_CLOSED_EAR
     has_amplitude = ear_delta >= BLINK_MIN_DELTA_EAR
 
-    # Kiểm tra thứ tự thời gian: tồn tại đỉnh mở trước và mở lại sau điểm khép mắt nhỏ nhất
-    min_idx = int(np.argmin(valid))
-    open_before = any(v >= BLINK_MIN_OPEN_EAR for v in valid[:min_idx]) if min_idx > 0 else False
-    open_after = any(v >= BLINK_MIN_OPEN_EAR for v in valid[min_idx + 1 :]) if min_idx < len(valid) - 1 else False
-    temporal_valley = open_before and open_after
+    # A partial blink at either edge must not mask a complete blink inside.
+    temporal_valley = any(
+        eye <= BLINK_MAX_CLOSED_EAR
+        and max(valid[:i]) >= BLINK_MIN_OPEN_EAR
+        and max(valid[i + 1:]) >= BLINK_MIN_OPEN_EAR
+        and ear_max - eye >= BLINK_MIN_DELTA_EAR
+        for i, eye in enumerate(valid[1:-1], start=1)
+    )
 
     ok = has_open and has_closed and has_amplitude and temporal_valley
     reason = "OK"

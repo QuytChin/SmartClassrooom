@@ -186,6 +186,7 @@
     <span class="pill" id="pillCam">Camera: đang mở...</span>
   </div>
 
+  <select id="cameraChoice" aria-label="Chọn camera" hidden style="max-width:95%;padding:8px;border-radius:10px"></select>
   <div class="tabs">
     <button class="tab-btn active" id="tabCheckin" onclick="switchMode('checkin')">Check-in Điểm danh</button>
     <button class="tab-btn" id="tabEnroll" onclick="switchMode('enroll')">Đăng ký khuôn mặt</button>
@@ -225,7 +226,7 @@
   <canvas id="canvas" width="480" height="480" class="hidden"></canvas>
 
   <script>
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(window.location.search || window.location.hash.slice(1));
     const qrToken = params.get("token") || "";
     const sessionId = Number(params.get("session") || 0);
     const MAX_RETRIES = 3;
@@ -233,6 +234,10 @@
     let currentMode = "checkin";
     let retryCount = 0;
     let cameraReady = false;
+    let sessionValid = false;
+    let sessionStatusTimer = null;
+    let cameraStream = null;
+    let cameraInitializationStarted = false;
 
     const video = document.getElementById("video");
     const canvas = document.getElementById("canvas");
@@ -261,7 +266,14 @@
       diagDetail.textContent = detail;
     }
 
+    let processing = false;
     function updateActionButtonLabel() {
+      if (processing) return;
+      if (!sessionValid) {
+        actionBtn.disabled = true;
+        actionBtn.textContent = "Buổi học đã đóng hoặc QR đã hết hạn";
+        return;
+      }
       if (!cameraReady) {
         actionBtn.disabled = true;
         actionBtn.textContent = "Đang chờ camera sẵn sàng...";
@@ -272,7 +284,52 @@
         currentMode === "checkin" ? "Bắt đầu xác minh khuôn mặt" : "Bắt đầu đăng ký khuôn mặt";
     }
 
+    function stopCamera() {
+      if (cameraStream) cameraStream.getTracks().forEach((track) => track.stop());
+      cameraStream = null;
+      video.srcObject = null;
+      cameraReady = false;
+      updateActionButtonLabel();
+    }
+
+    async function refreshSessionStatus(initial = false) {
+      const previouslyValid = sessionValid;
+      try {
+        const response = await fetch("/api/health", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const health = await response.json();
+        sessionValid = Boolean(health.ok && health.session_open && health.session_id === sessionId);
+        if (sessionValid) {
+          setPill("pillNet", `Server: Phiên #${health.session_id}`, "ok");
+        } else {
+          setPill("pillNet", health.session_open ? "QR thuộc buổi khác" : "Buổi học đã đóng", "err");
+          guideText.textContent = health.session_open
+            ? "Buổi học đã thay đổi. Hãy quét QR mới trên dashboard."
+            : "Buổi học đã đóng. Hãy chờ giảng viên mở buổi mới.";
+          setStatus("Camera và thao tác check-in đã dừng vì QR không còn thuộc buổi đang mở.", "err");
+          stopCamera();
+        }
+      } catch (error) {
+        sessionValid = false;
+        setPill("pillNet", "Server: Mất kết nối", "err");
+        actionBtn.disabled = true;
+        actionBtn.textContent = "Đang chờ kết nối máy chủ";
+        if (cameraStream) {
+          setStatus("Mất kết nối máy chủ; check-in đã khóa cho tới khi xác nhận lại phiên.", "err");
+          stopCamera();
+          cameraInitializationStarted = false;
+        }
+      }
+      updateActionButtonLabel();
+      if (!initial && !previouslyValid && sessionValid && !cameraInitializationStarted) {
+        void runDiagnosticsAndCamera();
+      }
+      if (initial && !sessionValid) return false;
+      return sessionValid;
+    }
+
     function switchMode(mode) {
+      if (!qrToken || !Number.isInteger(sessionId) || sessionId < 1) return;
       currentMode = mode;
       document.getElementById("tabCheckin").classList.toggle("active", mode === "checkin");
       document.getElementById("tabEnroll").classList.toggle("active", mode === "enroll");
@@ -284,9 +341,21 @@
       updateActionButtonLabel();
     }
 
+    const cameraChoice = document.getElementById("cameraChoice");
+    cameraChoice.onchange = () => {
+      stopCamera();
+      cameraInitializationStarted = false;
+      setStatus("");
+      void runDiagnosticsAndCamera();
+    };
+
     async function runDiagnosticsAndCamera() {
+      if (cameraInitializationStarted) return;
+      cameraInitializationStarted = true;
       if (!qrToken || !Number.isInteger(sessionId) || sessionId < 1) {
         setPill("pillNet", "QR không hợp lệ", "err");
+        setPill("pillCam", "Camera chưa bật", "");
+        setPill("pillHttps", "Chưa kiểm tra kết nối", "");
         actionBtn.disabled = true;
         guideText.textContent = "Hãy quét QR đang hiển thị trên dashboard của giảng viên";
         setStatus("Không có mã buổi học hợp lệ trong đường dẫn.", "err");
@@ -299,12 +368,11 @@
         setPill("pillHttps", "HTTP không an toàn", "err");
       }
 
-      // 2. Kiểm tra kết nối Backend
-      try {
-        const h = await fetch("/api/health").then((r) => r.json());
-        setPill("pillNet", h.ok ? `Server: Phiên #${h.session_id}` : "Server: Lỗi", h.ok ? "ok" : "err");
-      } catch (e) {
-        setPill("pillNet", "Server: Mất kết nối", "err");
+      // 2. Xác nhận QR còn thuộc đúng session đang mở trước khi xin quyền camera.
+      if (sessionStatusTimer === null) sessionStatusTimer = setInterval(refreshSessionStatus, 5000);
+      if (!(await refreshSessionStatus(true))) {
+        cameraInitializationStarted = false;
+        return;
       }
 
       // 3. Mở camera và CHỜ videoWidth > 0 thật sự trước khi cho phép chụp
@@ -315,26 +383,36 @@
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } },
-          audio: false,
-        });
-        video.srcObject = stream;
-        await new Promise((resolve) => {
+        cameraChoice.disabled = true;
+        setPill("pillCam", "Đang mở camera…", "");
+        let deviceId = cameraChoice.value;
+        if (!deviceId && ["127.0.0.1", "localhost"].includes(location.hostname)) {
+          const inputs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+          deviceId = inputs.find(d => d.kind === "videoinput" && /^(HD Webcam|Integrated Camera|Integrated Webcam)\b/i.test(d.label))?.deviceId;
+        }
+        cameraStream = await openVideoInput(deviceId);
+        if (!sessionValid) { stopCamera(); return; }
+        video.srcObject = cameraStream;
+        await new Promise((resolve, reject) => {
+          const deadline = performance.now() + 8000;
           const checkReady = () => {
-            if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+            if (!cameraStream || performance.now() >= deadline) {
+              reject(new DOMException("No camera frames", "NotReadableError"));
+            } else if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
               resolve();
             } else {
-              requestAnimationFrame(checkReady);
+              setTimeout(checkReady, 80);
             }
           };
-          video.onloadedmetadata = checkReady;
           checkReady();
         });
         cameraReady = true;
+        guideText.textContent = "Vui lòng giữ khuôn mặt hướng thẳng vào camera";
         setPill("pillCam", `Cam: ${video.videoWidth}x${video.videoHeight}`, "ok");
         updateActionButtonLabel();
       } catch (err) {
+        stopCamera();
+        if (!sessionValid) return;
         const name = err && err.name ? err.name : "UnknownError";
         let reason = "Không mở được camera.";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
@@ -342,11 +420,40 @@
         } else if (name === "NotFoundError") {
           reason = "Không tìm thấy thiết bị Camera trên máy này.";
         } else if (name === "NotReadableError") {
-          reason = "Camera đang bận bởi ứng dụng khác (VD: smart_room.py). Hãy đóng ứng dụng kia.";
+          reason = "Không đọc được camera. Hãy chọn camera khác hoặc đóng ứng dụng đang dùng webcam.";
         }
         setPill("pillCam", `Lỗi: ${name}`, "err");
         guideText.textContent = "Camera chưa sẵn sàng";
         setStatus(reason, "err");
+      } finally {
+        const selected = cameraStream?.getVideoTracks()[0]?.getSettings().deviceId || "";
+        const devices = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) || [];
+        const cameras = devices.filter(d => d.kind === "videoinput" && d.deviceId);
+        cameraChoice.replaceChildren(new Option("Chọn camera", ""),
+          ...cameras.map((d, i) => new Option(d.label || "Camera " + (i + 1), d.deviceId)));
+        cameraChoice.value = selected;
+        cameraChoice.hidden = cameras.length < 2 && !!selected || !cameras.length;
+        cameraChoice.disabled = false;
+      }
+    }
+
+    async function openVideoInput(deviceId) {
+      const device = deviceId ? {deviceId: {exact: deviceId}} : {facingMode: "user"};
+      const formats = [
+        {width: {ideal: 640}, height: {ideal: 480}},
+        {width: {exact: 1280}, height: {exact: 720}, frameRate: {ideal: 30}},
+        {}
+      ];
+      for (const [index, format] of formats.entries()) {
+        if (!sessionValid) throw new Error("Session closed");
+        try {
+          return await navigator.mediaDevices.getUserMedia({video: {...device, ...format}, audio: false});
+        } catch (error) {
+          if (!["NotReadableError", "AbortError", "OverconstrainedError"].includes(error.name)
+              || index === formats.length - 1) throw error;
+          setPill("pillCam", "Đang thử lại camera…", "");
+          await new Promise(resolve => setTimeout(resolve, 750 * (index + 1)));
+        }
       }
     }
 
@@ -387,7 +494,8 @@
     }
 
     async function startProcess() {
-      if (!cameraReady) return;
+      if (processing) return;
+      if (!cameraReady || !sessionValid) return;
       const sid = document.getElementById("studentId").value.trim();
       const fullName = document.getElementById("fullName").value.trim();
       if (!sid) {
@@ -399,11 +507,19 @@
         return;
       }
 
+      processing = true;
+      document.querySelectorAll(".tab-btn").forEach(tab => tab.disabled = true);
       actionBtn.disabled = true;
+      cameraChoice.disabled = true;
       setStatus("");
 
+      let audio;
       try {
         if (currentMode === "checkin") {
+          try {
+            audio = new AudioContext();
+            void audio.resume().catch(() => {});
+          } catch { /* Visual instructions also work without audio. */ }
           const pre = await fetch("/api/checkin/preflight", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -413,20 +529,40 @@
           if (!pre.ok) {
             setStatus(pre.message, "err", `Mã: ${pre.code}`);
             setRing(100, "#ef4444");
-            actionBtn.disabled = false;
             return;
           }
           if (pre.already_checked_in) {
             guideText.textContent = "Bạn đã điểm danh buổi này rồi";
             setStatus(pre.message, "ok");
             setRing(100, "#10b981");
-            actionBtn.disabled = false;
             return;
           }
 
-          await countdown(2);
-          // 10 frame cách nhau 150ms (~1.5s) để bắt trọn đường cong Mở -> Nhắm -> Mở của mắt thật
-          const frames = await collectBurst(10, 150, "NHẮM rồi MỞ MẮT rõ 1 lần ngay bây giờ!");
+          guideText.textContent = "Nhìn thẳng. Khi được nhắc, nhắm mắt 1 giây rồi mở lại.";
+          setRing(5, "#2563eb");
+          await sleep(1800);
+          const frames = [];
+          for (let i = 0; i < 12; i++) {
+            if (!sessionValid || !cameraReady) return;
+            if (i === 0) guideText.textContent = "1/3 · Mở mắt, nhìn thẳng";
+            if (i === 3) guideText.textContent = "2/3 · Nhắm mắt trong 1 giây";
+            if (i === 7) {
+              guideText.textContent = "3/3 · Mở mắt lại và nhìn thẳng";
+              if (audio?.state === "running") {
+                const tone = audio.createOscillator();
+                const gain = audio.createGain();
+                gain.gain.value = 0.06;
+                tone.connect(gain).connect(audio.destination);
+                tone.start();
+                tone.stop(audio.currentTime + 0.14);
+              }
+            }
+            await sleep(250);
+            if (!sessionValid || !cameraReady) return;
+            const frame = captureFrame();
+            if (frame) frames.push(frame);
+            setRing(10 + (i + 1) * 7, "#2563eb");
+          }
           guideText.textContent = "Đang kiểm tra giả mạo & xác minh...";
           setRing(95, "#2563eb");
 
@@ -456,8 +592,18 @@
             setRing(100, "#10b981");
             manualBtn.style.display = "none";
           } else {
+            if (res.code === "QR_EXPIRED") {
+              guideText.textContent = "Mở lại Kiosk từ dashboard hoặc quét QR mới";
+              setStatus(res.message, "err");
+              return;
+            }
             retryCount += 1;
-            guideText.textContent = "Xác minh chưa thành công";
+            guideText.textContent = ({
+              LIVENESS_FAILED: "Giữ đầu yên. Nhắm mắt 1 giây, mở lại khi nghe tiếng báo.",
+              MISMATCH: "Kiểm tra MSSV và nhìn thẳng như lúc đăng ký.",
+              NO_FACE: "Đưa mặt vào giữa vòng tròn và nhìn về phía ánh sáng.",
+              BLURRY: "Tăng ánh sáng và giữ camera cố định."
+            })[res.code] || "Xác minh chưa thành công";
             setStatus(`${res.message} (Lần ${retryCount}/${MAX_RETRIES})`, "err", detail);
             setRing(100, "#ef4444");
             if (retryCount >= MAX_RETRIES) manualBtn.style.display = "block";
@@ -497,11 +643,19 @@
         setStatus("Không thể gửi dữ liệu tới server.", "err");
         setRing(100, "#ef4444");
       } finally {
+        if (audio) void audio.close().catch(() => {});
+        processing = false;
+        document.querySelectorAll(".tab-btn").forEach(tab => tab.disabled = false);
+        cameraChoice.disabled = false;
         updateActionButtonLabel();
       }
     }
 
     async function requestManualApproval() {
+      if (!sessionValid) {
+        setStatus("Buổi học đã đóng hoặc QR đã hết hạn. Hãy quét QR mới.", "err");
+        return;
+      }
       const sid = document.getElementById("studentId").value.trim();
       const res = await fetch("/api/manual-request", {
         method: "POST",
@@ -521,6 +675,8 @@
     }
 
     runDiagnosticsAndCamera();
+    window.addEventListener("beforeunload", stopCamera);
+    window.addEventListener("pagehide", stopCamera);
   </script>
 </body>
 </html>

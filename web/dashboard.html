@@ -24,6 +24,9 @@
     .url-row { display: flex; gap: 6px; margin-bottom: 10px; }
     .url-input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 12px; }
     .warn-box { background: rgba(239,68,68,0.16); border: 1px solid #ef4444; color: #fca5a5; padding: 8px 10px; border-radius: 8px; font-size: 12px; margin-bottom: 10px; display: none; }
+    .connection-status { display: none; margin: 0 0 14px; padding: 9px 12px; border: 1px solid #ef4444; border-radius: 9px; background: rgba(239,68,68,0.16); color: #fecaca; font-size: 13px; }
+    .action-status { display: none; margin: 0 0 14px; padding: 9px 12px; border: 1px solid #059669; border-radius: 9px; background: rgba(16,185,129,0.14); color: #6ee7b7; font-size: 13px; }
+    .action-status.error { border-color: #ef4444; background: rgba(239,68,68,0.16); color: #fecaca; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
     @media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
     .kpi { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; }
@@ -48,11 +51,16 @@
       <div class="muted" id="sessionInfo">Đang tải thông tin buổi học...</div>
     </div>
     <div class="actions">
-      <button class="btn btn-blue" onclick="window.open('/checkin', '_blank')">Mở trang Check-in Kiosk</button>
+      <button class="btn btn-blue" onclick="openCheckinKiosk()">Mở trang Check-in Kiosk</button>
       <button class="btn btn-green" onclick="window.location='/api/export'">Xuất CSV</button>
+      <button class="btn btn-green" onclick="window.location='/api/export/summary.json'">Xuất JSON tổng hợp</button>
+      <button class="btn btn-red" onclick="closeSession()">Đóng buổi</button>
       <button class="btn btn-red" onclick="openNewSession()">Mở buổi mới</button>
     </div>
   </div>
+
+  <div class="connection-status" id="dashboardStatus" role="status" aria-live="polite"></div>
+  <div class="action-status" id="dashboardActionStatus" role="status" aria-live="polite"></div>
 
   <div class="kpis">
     <div class="kpi"><div class="kpi-label">Đã Check-in (1:1)</div><div class="kpi-val" id="kpiChecked">0/0</div></div>
@@ -110,7 +118,7 @@
       <div class="card">
         <h3>Quan sát hành vi từ Camera lớp (độc lập điểm danh)</h3>
         <table>
-          <thead><tr><th>Thời điểm</th><th>Sinh viên</th><th>Sự kiện quan sát</th><th>Thời lượng</th></tr></thead>
+          <thead><tr><th>Thời điểm</th><th>Sinh viên</th><th>Sự kiện quan sát</th><th>Thời gian quan sát khi chạm ngưỡng</th></tr></thead>
           <tbody id="evtBody"></tbody>
         </table>
       </div>
@@ -118,8 +126,65 @@
   </div>
 
   <script>
+    async function openCheckinKiosk() {
+      const kiosk = window.open("about:blank", "_blank");
+      if (!kiosk) {
+        setActionStatus("Hãy cho phép mở tab mới rồi thử lại.", "error");
+        return;
+      }
+      kiosk.opener = null;
+      try {
+        const response = await fetch("/api/qr", {cache: "no-store", signal: AbortSignal.timeout(8000)});
+        if (response.status === 409) throw new Error("Hãy mở buổi học trước khi mở Kiosk.");
+        if (!response.ok) throw new Error("Không lấy được QR. Hãy tải lại dashboard.");
+        const url = new URL(response.headers.get("X-Checkin-Url"));
+        const session = url.searchParams.get("session");
+        const token = url.searchParams.get("token");
+        if (!session || !token) throw new Error("QR thiếu thông tin buổi học.");
+        kiosk.location.replace("/checkin#" + new URLSearchParams({session, token}));
+      } catch (error) {
+        kiosk.close();
+        setActionStatus(error.message, "error");
+      }
+    }
     let lastQrRefresh = 0;
     let urlInitialized = false;
+    let dashboardRefreshInProgress = false;
+    let actionStatusTimeout = null;
+
+    function setDashboardStatus(message = "") {
+      const status = document.getElementById("dashboardStatus");
+      status.textContent = message;
+      status.style.display = message ? "block" : "none";
+    }
+
+    function setActionStatus(message, kind = "ok") {
+      const status = document.getElementById("dashboardActionStatus");
+      status.textContent = message;
+      status.className = kind === "error" ? "action-status error" : "action-status";
+      status.style.display = "block";
+      if (actionStatusTimeout !== null) clearTimeout(actionStatusTimeout);
+      actionStatusTimeout = setTimeout(() => {
+        status.style.display = "none";
+        actionStatusTimeout = null;
+      }, kind === "error" ? 8000 : 3500);
+    }
+
+    async function performDashboardAction(url, options, successMessage, failureMessage) {
+      try {
+        const response = await fetch(url, options);
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || payload?.ok === false) {
+          throw new Error(payload?.detail || payload?.message || `HTTP ${response.status}`);
+        }
+        setActionStatus(successMessage);
+        return true;
+      } catch (error) {
+        const detail = error?.message ? `: ${error.message}` : "";
+        setActionStatus(`${failureMessage}${detail}`, "error");
+        return false;
+      }
+    }
 
     function esc(value) {
       return String(value ?? "").replace(/[&<>\"']/g, (char) => ({
@@ -129,46 +194,62 @@
 
     async function savePublicUrl() {
       const val = document.getElementById("publicUrlInput").value.trim();
-      await fetch("/api/config/public-url", {
+      const saved = await performDashboardAction("/api/config/public-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ public_base_url: val }),
-      });
+      }, "Đã lưu địa chỉ QR.", "Không lưu được địa chỉ QR");
+      if (!saved) return;
       lastQrRefresh = 0;
       refreshDashboard();
     }
 
     async function approveStudent(sid, approve) {
-      await fetch(`/api/students/${encodeURIComponent(sid)}/approve`, {
+      const saved = await performDashboardAction(`/api/students/${encodeURIComponent(sid)}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ approve }),
-      });
+      }, approve ? "Đã duyệt hồ sơ." : "Đã chuyển hồ sơ về chờ duyệt.", "Không cập nhật được trạng thái hồ sơ");
+      if (!saved) return;
       refreshDashboard();
     }
 
     async function editStudent(sid, currentName) {
       const newName = prompt(`Sửa Họ và tên cho MSSV ${sid}:`, currentName);
       if (!newName || !newName.trim()) return;
-      await fetch(`/api/students/${encodeURIComponent(sid)}`, {
+      const saved = await performDashboardAction(`/api/students/${encodeURIComponent(sid)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ full_name: newName.trim() }),
-      });
+      }, "Đã cập nhật họ tên.", "Không cập nhật được họ tên");
+      if (!saved) return;
       refreshDashboard();
     }
 
     async function deleteStudent(sid) {
       if (!confirm(`Xóa hoàn toàn hồ sơ khuôn mặt của ${sid}?`)) return;
-      await fetch(`/api/students/${encodeURIComponent(sid)}`, { method: "DELETE" });
+      const deleted = await performDashboardAction(
+        `/api/students/${encodeURIComponent(sid)}`, { method: "DELETE" },
+        "Đã xóa hồ sơ khuôn mặt.", "Không xóa được hồ sơ",
+      );
+      if (!deleted) return;
       refreshDashboard();
     }
 
     async function refreshDashboard() {
+      if (dashboardRefreshInProgress) return;
+      dashboardRefreshInProgress = true;
+      const requestController = new AbortController();
+      const requestTimeout = setTimeout(() => requestController.abort(), 8000);
       try {
-        const d = await fetch("/api/dashboard").then((r) => r.json());
+        const response = await fetch("/api/dashboard", {
+          cache: "no-store",
+          signal: requestController.signal,
+        });
+        if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
+        const d = await response.json();
         document.getElementById("sessionInfo").textContent =
-          `Phiên #${d.session.id} | Lớp: ${d.session.class_name} | Bắt đầu: ${d.session.started_at}`;
+          `Phiên #${d.session.id} | Lớp: ${d.session.class_name} | ${d.session.is_open ? "Đang mở" : "Đã đóng"} | Bắt đầu: ${d.session.started_at}`;
         document.getElementById("kpiChecked").textContent = `${d.checked_in_count}/${d.total_registered}`;
         document.getElementById("kpiHead").textContent = d.classroom.observed_count;
         document.getElementById("kpiPerson").textContent = d.classroom.person_count ?? 0;
@@ -185,14 +266,17 @@
           ? `CPU hệ thống: ${Number(d.classroom.cpu_usage_percent).toFixed(1)}% | RAM hệ thống: ${Number(d.classroom.ram_usage_percent).toFixed(1)}% | SMART ROOM RAM: ${Number(d.classroom.app_memory_mb).toFixed(0)} MB`
           : "";
         document.getElementById("checkinLink").textContent = d.checkin_url;
-        document.getElementById("localhostWarn").style.display = d.qr_is_localhost ? "block" : "none";
+        const sessionOpen = Boolean(d.session.is_open);
+        document.getElementById("qrImg").style.display = sessionOpen ? "block" : "none";
+        document.getElementById("localhostWarn").style.display = sessionOpen && d.qr_is_localhost ? "block" : "none";
+        if (!sessionOpen) document.getElementById("checkinLink").textContent = "Buổi đã đóng. Mở buổi mới để bật QR check-in.";
 
         if (!urlInitialized && d.public_base_url) {
           document.getElementById("publicUrlInput").value = d.public_base_url;
           urlInitialized = true;
         }
 
-        if (Date.now() - lastQrRefresh > 25000) {
+        if (sessionOpen && Date.now() - lastQrRefresh > 25000) {
           document.getElementById("qrImg").src = `/api/qr?t=${Date.now()}`;
           lastQrRefresh = Date.now();
         }
@@ -264,15 +348,22 @@
               <td><span class="badge badge-warn">${esc(e.event_type)}</span></td>
               <td>${esc(e.duration_sec)}s</td>
             </tr>`).join("");
-      } catch (e) {}
+        setDashboardStatus("");
+      } catch (e) {
+        setDashboardStatus("Mất kết nối máy chủ hoặc phiên đăng nhập hết hạn. Dữ liệu đang hiển thị có thể đã cũ.");
+      } finally {
+        clearTimeout(requestTimeout);
+        dashboardRefreshInProgress = false;
+      }
     }
 
     async function resolveManual(id, approve) {
-      await fetch(`/api/manual-request/${id}/resolve`, {
+      const resolved = await performDashboardAction(`/api/manual-request/${id}/resolve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ approve, note: approve ? "GV duyet thu cong" : "GV tu choi" }),
-      });
+      }, approve ? "Đã duyệt yêu cầu thủ công." : "Đã từ chối yêu cầu thủ công.", "Không xử lý được yêu cầu");
+      if (!resolved) return;
       refreshDashboard();
     }
 
@@ -293,11 +384,23 @@
     async function openNewSession() {
       const cname = prompt("Nhập tên lớp cho buổi học mới:", "XLAS_2026");
       if (!cname) return;
-      await fetch("/api/session/open", {
+      const opened = await performDashboardAction("/api/session/open", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ class_name: cname }),
-      });
+      }, "Đã mở buổi học.", "Không mở được buổi học");
+      if (!opened) return;
+      lastQrRefresh = 0;
+      refreshDashboard();
+    }
+
+    async function closeSession() {
+      if (!confirm("Đóng buổi học hiện tại? QR, camera và check-in sẽ ngừng nhận dữ liệu.")) return;
+      const closed = await performDashboardAction(
+        "/api/session/close", { method: "POST" },
+        "Đã đóng buổi học.", "Không đóng được buổi học",
+      );
+      if (!closed) return;
       lastQrRefresh = 0;
       refreshDashboard();
     }

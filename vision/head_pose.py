@@ -207,7 +207,8 @@ class AttentionMonitor:
 
         Trả về:
         - per_track: {track_id: {status, reason, alert_level, alert_text, yaw, pitch,
-                                 new_inattentive_event, delta_inattentive_sec}}
+                                 new_inattentive_event, observed_duration_sec,
+                                 delta_inattentive_sec}}
         - summary: {'facing': int, 'distracted': int, 'unknown': int, 'alerts': int}
         """
         matched = match_poses_one_to_one(tracks, pose_faces)
@@ -244,6 +245,7 @@ class AttentionMonitor:
                     "yaw": None,
                     "pitch": None,
                     "new_inattentive_event": False,
+                    "observed_duration_sec": 0.0,
                     "delta_inattentive_sec": 0.0,
                 }
                 continue
@@ -253,6 +255,7 @@ class AttentionMonitor:
             alert_text = "HUONG CAMERA"
             new_event = False
             delta_inattentive = 0.0
+            observed_duration = 0.0
 
             if status == "distracted":
                 summary["distracted"] += 1
@@ -260,6 +263,7 @@ class AttentionMonitor:
                     state["bad_since"] = now
                     state["event_counted"] = False
                 duration = now - state["bad_since"]
+                observed_duration = duration
                 if duration >= INATTENTIVE_AFTER_SECONDS:
                     alert_level = "prolonged_direction"
                     alert_text = f"HUONG DAU LECH LAU: {reason}"
@@ -287,6 +291,7 @@ class AttentionMonitor:
                 "yaw": face["yaw"],
                 "pitch": face["pitch"],
                 "new_inattentive_event": new_event,
+                "observed_duration_sec": observed_duration,
                 "delta_inattentive_sec": delta_inattentive,
             }
 

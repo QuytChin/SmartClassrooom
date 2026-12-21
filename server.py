@@ -10,6 +10,7 @@ Các nâng cấp theo góp ý kỹ thuật:
 """
 
 import base64
+from datetime import datetime
 import hashlib
 import hmac
 import io
@@ -50,6 +51,7 @@ FACES_PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
 
 QR_SECRET = (os.environ.get("SMART_ROOM_QR_SECRET") or secrets.token_hex(32)).encode("utf-8")
 QR_ROTATE_SECONDS = 60
+QR_TOKEN_HEX_LENGTH = 32  # 128-bit truncated HMAC; every phone request schema accepts this length.
 MIN_ENROLL_VALID_SAMPLES = 3
 COMMON_API_TOKEN = os.environ.get("SMART_ROOM_API_TOKEN", "")
 ADMIN_TOKEN = os.environ.get("SMART_ROOM_ADMIN_TOKEN") or COMMON_API_TOKEN or secrets.token_urlsafe(32)
@@ -58,6 +60,14 @@ staff_auth = HTTPBasic(auto_error=False)
 camera_auth = HTTPBearer(auto_error=False)
 
 app = FastAPI(title="SMART ROOM API", version="1.1")
+
+
+def _session_started_ts(value: str) -> float:
+    """Recover the persisted local session start instead of resetting lateness on restart."""
+    try:
+        return datetime.strptime(value, "%Y-%m-%d %H:%M:%S").timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return time.time()
 
 
 @app.middleware("http")
@@ -86,19 +96,31 @@ public_config = {
 
 open_sess = db.get_latest_open_session()
 if open_sess is None:
-    sid_init, started_init = db.create_session(DEFAULT_CLASS_NAME)
-    active_session = {
-        "id": sid_init,
-        "class_name": DEFAULT_CLASS_NAME,
-        "started_at": started_init.strftime("%Y-%m-%d %H:%M:%S"),
-        "started_ts": time.time(),
-    }
+    last_sess = db.get_latest_session()
+    if last_sess is None:
+        sid_init, started_init = db.create_session(DEFAULT_CLASS_NAME)
+        active_session = {
+            "id": sid_init,
+            "class_name": DEFAULT_CLASS_NAME,
+            "started_at": started_init.strftime("%Y-%m-%d %H:%M:%S"),
+            "started_ts": started_init.timestamp(),
+            "is_open": True,
+        }
+    else:
+        active_session = {
+            "id": int(last_sess["id"]),
+            "class_name": last_sess["class_name"],
+            "started_at": last_sess["started_at"],
+            "started_ts": _session_started_ts(last_sess["started_at"]),
+            "is_open": False,
+        }
 else:
     active_session = {
         "id": int(open_sess["id"]),
         "class_name": open_sess["class_name"],
         "started_at": open_sess["started_at"],
-        "started_ts": time.time(),
+        "started_ts": _session_started_ts(open_sess["started_at"]),
+        "is_open": True,
     }
 
 classroom_observation = {
@@ -129,7 +151,7 @@ def _make_qr_token(session_id: int, slot: Optional[int] = None) -> str:
     if slot is None:
         slot = int(time.time() // QR_ROTATE_SECONDS)
     msg = f"{session_id}:{slot}".encode("utf-8")
-    return hmac.new(QR_SECRET, msg, hashlib.sha256).hexdigest()[:10]
+    return hmac.new(QR_SECRET, msg, hashlib.sha256).hexdigest()[:QR_TOKEN_HEX_LENGTH]
 
 
 def _verify_qr_token(session_id: int, token: Optional[str]) -> bool:
@@ -163,7 +185,8 @@ def require_camera(credentials: Optional[HTTPAuthorizationCredentials] = Depends
 def verify_mobile_request(session_id: int, token: Optional[str]) -> bool:
     with state_lock:
         current_session = int(active_session["id"])
-    return session_id == current_session and _verify_qr_token(current_session, token)
+        is_open = bool(active_session.get("is_open", True))
+    return is_open and session_id == current_session and _verify_qr_token(current_session, token)
 
 
 def _resolve_qr_origin(request: Request, override: Optional[str] = None) -> str:
@@ -280,6 +303,7 @@ class CameraCheckinPayload(BaseModel):
 
 class CameraEventPayload(BaseModel):
     session_id: int
+    event_id: Optional[str] = Field(default=None, min_length=8, max_length=64)
     student_id: Optional[str] = Field(default=None, max_length=64)
     track_id: int = Field(default=0, ge=0)
     event_type: str = Field(min_length=1, max_length=120)
@@ -307,7 +331,9 @@ def health_check():
     with state_lock:
         sid = active_session["id"]
         cname = active_session["class_name"]
-    return {"ok": True, "session_id": sid, "class_name": cname, "server_time": time.time()}
+        is_open = bool(active_session.get("is_open", True))
+    return {"ok": True, "session_id": sid, "class_name": cname, "session_open": is_open,
+            "server_time": time.time()}
 
 
 @app.get("/api/faces/{student_id}.jpg", dependencies=[Depends(require_staff)])
@@ -342,6 +368,9 @@ def set_public_url(payload: PublicUrlPayload):
 def get_qr_svg(request: Request, base_url: Optional[str] = None):
     with state_lock:
         sid = active_session["id"]
+        is_open = bool(active_session.get("is_open", True))
+    if not is_open:
+        raise HTTPException(status_code=409, detail="Buổi học đã đóng; hãy mở buổi mới để tạo QR.")
     token = _make_qr_token(sid)
     origin = _resolve_qr_origin(request, base_url)
     url = f"{origin}/checkin?session={sid}&token={token}"
@@ -358,8 +387,9 @@ def get_qr_svg(request: Request, base_url: Optional[str] = None):
 @app.post("/api/session/open", dependencies=[Depends(require_staff)])
 def open_new_session(payload: NewSessionPayload):
     with state_lock:
-        old_id = active_session["id"]
-        db.finish_session(old_id, classroom_observation["observed_count"], 0.0)
+        if active_session.get("is_open", True):
+            old_id = active_session["id"]
+            db.finish_session(old_id, classroom_observation["observed_count"], 0.0)
         new_id, started = db.create_session(payload.class_name)
         active_session.update(
             {
@@ -367,9 +397,55 @@ def open_new_session(payload: NewSessionPayload):
                 "class_name": payload.class_name,
                 "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),
                 "started_ts": time.time(),
+                "is_open": True,
+            }
+        )
+        # Do not present the previous session's camera telemetry as if it
+        # belonged to the new session while the camera is still syncing.
+        classroom_observation.update(
+            {
+                "updated_at": None,
+                "camera_online": False,
+                "fps": 0.0,
+                "observed_count": 0,
+                "person_count": 0,
+                "head_confidence": 0.0,
+                "person_confidence": 0.0,
+                "detection_fps": 0.0,
+                "processing_fps": 0.0,
+                "cpu_usage_percent": 0.0,
+                "ram_usage_percent": 0.0,
+                "app_memory_mb": 0.0,
+                "model_name": "",
+                "input_resolution": "",
+                "camera_index": None,
+                "unknown_count": 0,
+                "facing": 0,
+                "distracted": 0,
+                "unknown_pose": 0,
+                "observed_students": [],
             }
         )
     return {"ok": True, "session": active_session}
+
+
+@app.post("/api/session/close", dependencies=[Depends(require_staff)])
+def close_active_session():
+    with state_lock:
+        if not active_session.get("is_open", True):
+            return {"ok": True, "already_closed": True, "session": dict(active_session)}
+        db.finish_session(active_session["id"], classroom_observation["observed_count"], 0.0)
+        active_session["is_open"] = False
+        classroom_observation.update({
+            "updated_at": None,
+            "camera_online": False,
+            "fps": 0.0,
+            "observed_count": 0,
+            "person_count": 0,
+            "model_name": "",
+            "observed_students": [],
+        })
+        return {"ok": True, "already_closed": False, "session": dict(active_session)}
 
 
 @app.get("/api/dashboard", dependencies=[Depends(require_staff)])
@@ -381,19 +457,20 @@ def get_dashboard_data(request: Request):
         if obs["updated_at"] is not None:
             obs["camera_online"] = (time.time() - obs["updated_at"]) <= 6.0
 
-    token = _make_qr_token(sess["id"])
+    is_open = bool(sess.get("is_open", True))
+    token = _make_qr_token(sess["id"]) if is_open else ""
     origin = _resolve_qr_origin(request)
-    checkin_url = f"{origin}/checkin?session={sess['id']}&token={token}"
+    checkin_url = f"{origin}/checkin?session={sess['id']}&token={token}" if is_open else ""
     qr_is_localhost = ("localhost" in origin.lower()) or ("127.0.0.1" in origin)
 
-    attendance = db.get_session_attendance(sess["id"])
-    students = db.list_students()
+    attendance = db.get_session_attendance(sess["id"], sess["class_name"])
+    students = db.list_students(sess["class_name"])
     for st in students:
         safe_id = "".join(c for c in st["student_id"] if c.isalnum() or c in "-_")
         st["has_preview"] = (FACES_PREVIEW_DIR / f"{safe_id}.jpg").is_file()
 
-    manual_reqs = db.list_manual_requests(sess["id"])
-    events = db.get_behavior_events(sess["id"], limit=25)
+    manual_reqs = db.list_manual_requests(sess["id"], sess["class_name"])
+    events = db.get_behavior_events(sess["id"], limit=25, class_name=sess["class_name"])
     active_students = [s for s in students if s.get("profile_status") == "active"]
 
     return {
@@ -452,6 +529,38 @@ def export_csv():
     return FileResponse(str(path), filename=path.name, media_type="text/csv")
 
 
+@app.get("/api/export/summary.json", dependencies=[Depends(require_staff)])
+def export_session_summary_json():
+    with state_lock:
+        session_id = int(active_session["id"])
+        observation = dict(classroom_observation)
+    summary = db.get_session_summary(session_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy buổi học.")
+    camera_online = (
+        observation["updated_at"] is not None
+        and time.time() - observation["updated_at"] <= 6.0
+    )
+    payload = {
+        "schema_version": 1,
+        "exported_at_unix": time.time(),
+        "session": summary,
+        "camera_snapshot": (
+            {
+                "online": True,
+                "observed_heads": observation["observed_count"],
+                "detected_people": observation["person_count"],
+                "observed_at_unix": observation["updated_at"],
+            }
+            if camera_online else None
+        ),
+    }
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition": f'attachment; filename="smart_room_session_{session_id}_summary.json"'},
+    )
+
+
 # ----- Preflight, Controlled Enroll & Per-Frame Consistent 1:1 Check-in -----
 @app.post("/api/checkin/preflight")
 def checkin_preflight(payload: PreflightRequest):
@@ -478,6 +587,13 @@ def checkin_preflight(payload: PreflightRequest):
             "code": "PROFILE_PENDING",
             "message": f"Hồ sơ {sid} đang chờ giảng viên duyệt trên Dashboard.",
         }
+
+    with state_lock:
+        if payload.session_id != active_session["id"]:
+            return {"ok": False, "code": "QR_EXPIRED", "message": "Buổi học đã thay đổi. Vui lòng quét QR mới."}
+        session_class = active_session["class_name"]
+    if student.get("class_name", "").strip() != session_class:
+        return {"ok": False, "code": "WRONG_CLASS", "message": "MSSV không thuộc lớp đang mở."}
 
     if db.has_checked_in(session_id, sid):
         return {
@@ -590,6 +706,7 @@ def verify_checkin(payload: VerifyCheckinRequest):
     sid = payload.student_id.strip()
     with state_lock:
         current_session_id = int(active_session["id"])
+        current_class_name = active_session["class_name"]
 
     if not verify_mobile_request(payload.session_id, payload.token):
         return {"ok": False, "code": "QR_EXPIRED", "message": "Mã QR đã hết hạn. Vui lòng quét lại."}
@@ -602,6 +719,8 @@ def verify_checkin(payload: VerifyCheckinRequest):
         return {"ok": False, "code": "NOT_REGISTERED", "message": "MSSV chưa đăng ký khuôn mặt."}
     if student.get("profile_status") != "active":
         return {"ok": False, "code": "PROFILE_PENDING", "message": "Hồ sơ đang chờ giảng viên duyệt."}
+    if student.get("class_name", "").strip() != current_class_name:
+        return {"ok": False, "code": "WRONG_CLASS", "message": "MSSV không thuộc lớp đang mở."}
     if db.has_checked_in(session_id, sid):
         return {
             "ok": True,
@@ -611,7 +730,7 @@ def verify_checkin(payload: VerifyCheckinRequest):
     if len(payload.frames) < 3:
         return {"ok": False, "code": "TOO_FEW_FRAMES", "message": "Cần tối thiểu 3 khung hình liên tiếp."}
 
-    gallery = db.load_gallery(only_active=True)
+    gallery = db.load_gallery(only_active=True, class_name=current_class_name)
 
     # Kiểm tra từng frame độc lập rồi xét tính nhất quán trên chính tập frame hợp lệ
     frame_records = []
@@ -730,11 +849,14 @@ def create_manual_request(payload: ManualRequestPayload):
     if not verify_mobile_request(payload.session_id, payload.token):
         raise HTTPException(status_code=403, detail="QR đã hết hạn hoặc thuộc buổi học khác.")
     sid = payload.student_id.strip()
-    if db.get_student(sid) is None:
+    student = db.get_student(sid)
+    if student is None:
         return {"ok": False, "message": "MSSV chưa tồn tại trong danh sách đăng ký."}
     with state_lock:
         if not verify_mobile_request(payload.session_id, payload.token):
             raise HTTPException(status_code=403, detail="Buổi học đã thay đổi trong lúc gửi yêu cầu.")
+        if student.get("class_name", "").strip() != active_session["class_name"]:
+            raise HTTPException(status_code=403, detail="MSSV không thuộc lớp đang mở.")
         session_id = payload.session_id
         if db.has_checked_in(session_id, sid):
             return {"ok": True, "message": "Bạn đã được điểm danh trước đó rồi."}
@@ -751,9 +873,24 @@ def resolve_manual_request(request_id: int, payload: ResolveManualPayload):
 
 
 # ----- Classroom Camera Sync -----
+@app.get("/api/camera/state", dependencies=[Depends(require_camera)])
+def get_camera_state():
+    """Return only the session and attendance data needed by the local camera."""
+    with state_lock:
+        sess = dict(active_session)
+    if not sess.get("is_open", True):
+        raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
+    return {
+        "session": sess,
+        "attendance": db.get_session_attendance(sess["id"], sess["class_name"]),
+    }
+
+
 @app.post("/api/camera/observation", dependencies=[Depends(require_camera)])
 def push_camera_observation(payload: CameraObservationPayload):
     with state_lock:
+        if not active_session.get("is_open", True):
+            raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
         if payload.session_id != active_session["id"]:
             raise HTTPException(status_code=409, detail="Buoi hoc da thay doi. Hay dong bo lai camera.")
         classroom_observation.update(
@@ -786,15 +923,22 @@ def push_camera_observation(payload: CameraObservationPayload):
 @app.post("/api/camera/event", dependencies=[Depends(require_camera)])
 def push_camera_event(payload: CameraEventPayload):
     with state_lock:
+        if not active_session.get("is_open", True):
+            raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
         session_id = active_session["id"]
         if payload.session_id != session_id:
             raise HTTPException(status_code=409, detail="Su kien thuoc buoi hoc cu.")
+        if payload.student_id is not None:
+            student = db.get_student(payload.student_id)
+            if student is None or student.get("class_name", "").strip() != active_session["class_name"]:
+                raise HTTPException(status_code=409, detail="Sinh vien khong thuoc lop dang mo.")
         db.log_behavior_event(
             session_id=session_id,
             event_type=payload.event_type,
             duration_sec=payload.duration_sec,
             student_id=payload.student_id,
             track_id=payload.track_id,
+            event_id=payload.event_id,
         )
     return {"ok": True}
 
@@ -808,8 +952,12 @@ def push_camera_checkin(payload: CameraCheckinPayload):
         return {"ok": False, "code": "INVALID_STUDENT"}
     with state_lock:
         session_id = active_session["id"]
+        if not active_session.get("is_open", True):
+            raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
         if payload.session_id != session_id:
             raise HTTPException(status_code=409, detail="Buoi hoc da thay doi.")
+        if student.get("class_name", "").strip() != active_session["class_name"]:
+            return {"ok": False, "code": "WRONG_CLASS"}
         elapsed_min = (time.time() - active_session["started_ts"]) / 60.0
         if db.has_checked_in(session_id, sid):
             return {"ok": True, "already_checked_in": True}

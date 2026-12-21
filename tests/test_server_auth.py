@@ -30,7 +30,8 @@ class ServerAuthTests(unittest.TestCase):
             "Depends": lambda _security: None, "staff_auth": object(),
             "camera_auth": object(), "ADMIN_TOKEN": "admin-test-token",
             "CAMERA_TOKEN": "camera-test-token", "QR_SECRET": b"qr-test-secret",
-            "QR_ROTATE_SECONDS": 60, "state_lock": threading.RLock(),
+            "QR_ROTATE_SECONDS": 60, "QR_TOKEN_HEX_LENGTH": 32,
+            "state_lock": threading.RLock(),
             "active_session": {"id": 7},
         }
         module = ast.Module(body=functions, type_ignores=[])
@@ -41,10 +42,41 @@ class ServerAuthTests(unittest.TestCase):
     def test_qr_is_required_and_tied_to_current_session(self):
         current_slot = int(time.time() // 60)
         token = self.auth["_make_qr_token"](7, current_slot)
+        self.assertEqual(len(token), 32)
+        self.assertRegex(token, r"^[0-9a-f]{32}$")
         self.assertFalse(self.auth["_verify_qr_token"](7, None))
         self.assertTrue(self.auth["verify_mobile_request"](7, token))
         self.assertFalse(self.auth["verify_mobile_request"](8, token))
         self.assertFalse(self.auth["verify_mobile_request"](7, "invalid"))
+        self.auth["active_session"]["is_open"] = False
+        self.assertFalse(self.auth["verify_mobile_request"](7, token))
+
+    def test_minted_qr_token_satisfies_all_phone_payload_schemas(self):
+        token_length = next(
+            node.value.value for node in self.tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "QR_TOKEN_HEX_LENGTH"
+                    for target in node.targets)
+            and isinstance(node.value, ast.Constant)
+        )
+        request_models = {"PreflightRequest", "VerifyCheckinRequest", "EnrollRequest", "ManualRequestPayload"}
+        minimums = {}
+        for node in self.tree.body:
+            if not isinstance(node, ast.ClassDef) or node.name not in request_models:
+                continue
+            for field in node.body:
+                if not isinstance(field, ast.AnnAssign) or not isinstance(field.target, ast.Name):
+                    continue
+                if field.target.id != "token":
+                    continue
+                if not isinstance(field.value, ast.Call):
+                    minimums[node.name] = 0
+                    continue
+                minimum = next((kw.value.value for kw in field.value.keywords
+                                if kw.arg == "min_length" and isinstance(kw.value, ast.Constant)), 0)
+                minimums[node.name] = minimum
+        self.assertEqual(set(minimums), request_models)
+        self.assertGreaterEqual(token_length, max(minimums.values()))
 
     def test_staff_and_camera_credentials_are_checked(self):
         staff = SimpleNamespace(username="teacher", password="admin-test-token")
@@ -61,10 +93,12 @@ class ServerAuthTests(unittest.TestCase):
             "/": "require_staff", "/dashboard": "require_staff",
             "/api/faces/{student_id}.jpg": "require_staff",
             "/api/config/public-url": "require_staff", "/api/qr": "require_staff",
-            "/api/session/open": "require_staff", "/api/dashboard": "require_staff",
+            "/api/session/open": "require_staff", "/api/session/close": "require_staff",
+            "/api/dashboard": "require_staff",
             "/api/students/{student_id}/approve": "require_staff",
             "/api/students/{student_id}": "require_staff",
             "/api/export": "require_staff",
+            "/api/export/summary.json": "require_staff",
             "/api/manual-request/{request_id}/resolve": "require_staff",
             "/api/camera/observation": "require_camera",
             "/api/camera/event": "require_camera",

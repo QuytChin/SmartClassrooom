@@ -119,3 +119,12 @@ Các ca chạy bằng `python -B` và dữ liệu tổng hợp; không import se
 ## 8. Điểm bắt đầu cụ thể
 
 **Bắt đầu từ N01–N04: đồng nhất session, chọn đường ghi duy nhất, chốt vai trò điểm danh của camera và cập nhật gallery.** Nếu bỏ qua bước này, thêm model hoặc train tốt hơn vẫn có thể ghi đúng người vào sai buổi hoặc nhân đôi sự kiện. Sau đó xử lý quyền truy cập và hoàn thiện check-in trước khi tối ưu/huấn luyện.
+
+## 9. Cập nhật sau audit
+
+- **N01/N02 — đã xác nhận:** backend là chủ session; camera lấy state qua `/api/camera/state` và không ghi session/attendance/event trực tiếp vào database. Session cũ bị từ chối, còn telemetry dashboard được reset khi mở buổi mới.
+- **N13 — đã sửa:** attendance query trả `source` và `note`; CSV xuất đúng nguồn.
+- **N14 — đã sửa:** roster, face gallery, attendance, manual requests, behavior events và mobile/camera check-in đều giới hạn theo `class_name` của session hiện tại.
+- **N16 — đã xử lý local outbox:** event/check-in được ghi vào SQLite outbox trước khi gửi; event dùng `event_id`, check-in dùng `(session_id, student_id)`, retry có capped exponential backoff. Item chờ được khôi phục khi khởi động lại camera; limit 64 mỗi loại và overflow báo lỗi. Unit test mô phỏng tạo client mới đọc và gửi lại item. Chưa kiểm thử mất điện/hỏng ổ đĩa hoặc retry qua một phiên server thật bị gián đoạn.
+- **Runtime evidence:** backend API + session/class isolation trên SQLite tạm, webcam YOLO26n 30 frame, Camo iPhone vào SMART ROOM qua camera index 1 (1280×720, 171 observation HTTP 200 tại mốc kiểm tra), và 120 tests qua trong venv dev và clean app env. Browser check-in network recovery được thử với media/network giả lập; check-in/duyệt thật và accuracy trên video lớp có ground truth vẫn chưa kiểm tra. Xem [app runtime smoke](results/app_runtime_smoke.md).
+- **N12 — ý nghĩa duration được làm rõ:** event được ghi một lần khi hướng đầu chạm ngưỡng; `duration_sec` là thời gian hướng đầu quan sát liên tục tại đúng thời điểm kích hoạt, không phải tổng thời lượng đến lúc hồi phục. Dashboard ghi nhãn rõ như vậy và camera gửi số đo monitor. Event chưa có thời điểm kết thúc/tổng episode; không dùng số này để khẳng định tổng thời gian.

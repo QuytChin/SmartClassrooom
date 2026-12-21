@@ -32,6 +32,9 @@ from ultralytics import YOLO
 from config import (
     ATTENDANCE_CONFIRM_FRAMES,
     CAMERA_FPS,
+    CAMERA_READ_FAILURE_LIMIT,
+    CAMERA_RECONNECT_INTERVAL_SECONDS,
+    CAMERA_RESCAN_INTERVAL_SECONDS,
     CAMERA_HEIGHT,
     CAMERA_WIDTH,
     CAMERA_PROCESS_MAX_WIDTH,
@@ -50,8 +53,13 @@ from config import (
     WINDOW_NAME,
     YOLO_HEAD_CAMERA_MODEL_PATH,
     YOLO_HEAD_CONF_THRESHOLD,
+    YOLO_HEAD_COUNT_MIN_CONFIDENCE,
+    YOLO_PERSON_CONF_THRESHOLD,
     YOLO_HEAD_IMAGE_SIZE,
     YOLO_HEAD_IMAGE_MODEL_PATH,
+    YOLO_PERSON_MODEL_PATH,
+    YOLO_PERSON_SPECIALIST_CONF_THRESHOLD,
+    YOLO_PERSON_SPECIALIST_IMAGE_SIZE,
     is_yolo_model_path_available,
 )
 from database.attendance_db import AttendanceDB
@@ -61,6 +69,7 @@ from vision.liveness import ClassroomLivenessTracker
 from vision.preprocess import ImagePreprocessor
 from vision.tracker import PersonTracker, TemporalCountFilter, update_identity
 from vision.classroom_sync import ClassroomSync
+from vision.camera_connection import CameraReadMonitor, reconnect_due
 from vision.preview import compose_preview
 
 
@@ -209,12 +218,33 @@ def draw_buttons(
         right = x1 - gap
 
 
+def _model_display_name(model_path: Path) -> str:
+    """Prefer a run name over generic Ultralytics files such as best.pt."""
+    model_path = Path(model_path)
+    if model_path.stem.lower() in {"best", "last"} and model_path.parent.name.lower() == "weights":
+        return model_path.parent.parent.name
+    return model_path.stem
+
+
+def _require_head_model(model_path: Path) -> Path:
+    """Fail clearly instead of silently starting a camera with no Head detector."""
+    model_path = Path(model_path)
+    if not is_yolo_model_path_available(model_path):
+        raise FileNotFoundError(
+            f"Required Head/Person YOLO26n model not found: {model_path}. "
+            "Restore the model file or set SMART_ROOM_HEAD_MODEL to a local checkpoint/export."
+        )
+    return model_path
+
+
 def _detect_yolo_classes(
     yolo_model: Optional[YOLO],
     bgr_frame: np.ndarray,
     conf: float = YOLO_HEAD_CONF_THRESHOLD,
+    person_model: Optional[YOLO] = None,
+    person_conf: float = YOLO_PERSON_SPECIALIST_CONF_THRESHOLD,
 ) -> Tuple[List[Tuple[int, int, int, int, float]], List[Tuple[int, int, int, int, float]]]:
-    """Return independent Head and Person boxes from one YOLO26n inference."""
+    """Return independent boxes, optionally using a dedicated Person YOLO26n."""
     if yolo_model is None:
         return [], []
     h, w = bgr_frame.shape[:2]
@@ -228,22 +258,52 @@ def _detect_yolo_classes(
     res = yolo_model.predict(
         bgr_frame, imgsz=YOLO_HEAD_IMAGE_SIZE, conf=conf, iou=0.65, max_det=700, verbose=False
     )[0]
-    if res.boxes is None or len(res.boxes) == 0:
+    if (res.boxes is None or len(res.boxes) == 0) and person_model is None:
         return [], []
     heads, persons = [], []
-    for box in res.boxes:
+    for box in res.boxes or []:
         class_id = int(box.cls.item())
         if class_id not in head_ids | person_ids:
             continue
         score = float(box.conf.item())
+        # The shared low inference floor protects Person recall. Weak Head
+        # candidates (often raised hands) are excluded from the Head counter.
+        if class_id in head_ids and score < YOLO_HEAD_COUNT_MIN_CONFIDENCE:
+            continue
+        if class_id in person_ids and (person_model is not None or score < YOLO_PERSON_CONF_THRESHOLD):
+            continue
         box = box.xyxy[0].cpu().numpy()
         x1 = max(0, int(round(float(box[0]))))
         y1 = max(0, int(round(float(box[1]))))
         x2 = min(w - 1, int(round(float(box[2]))))
         y2 = min(h - 1, int(round(float(box[3]))))
         if x2 - x1 >= 14 and y2 - y1 >= 14:
-            target = heads if class_id in head_ids else persons
-            target.append((x1, y1, x2, y2, float(score)))
+            if class_id in head_ids:
+                heads.append((x1, y1, x2, y2, float(score)))
+            elif person_model is None:
+                persons.append((x1, y1, x2, y2, float(score)))
+    if person_model is not None:
+        names = person_model.names
+        if isinstance(names, list):
+            names = dict(enumerate(names))
+        person_only_ids = {int(k) for k, v in names.items() if str(v).strip().lower() == "person"}
+        if len(names) != 1 or len(person_only_ids) != 1:
+            raise ValueError(f"SMART ROOM person specialist must contain only 'person': {names}")
+        result = person_model.predict(
+            bgr_frame, imgsz=YOLO_PERSON_SPECIALIST_IMAGE_SIZE, conf=person_conf,
+            iou=0.5, max_det=700, verbose=False,
+        )[0]
+        if result.boxes is not None:
+            for box in result.boxes:
+                if int(box.cls.item()) not in person_only_ids:
+                    continue
+                coords = box.xyxy[0].cpu().numpy()
+                x1 = max(0, int(round(float(coords[0]))))
+                y1 = max(0, int(round(float(coords[1]))))
+                x2 = min(w - 1, int(round(float(coords[2]))))
+                y2 = min(h - 1, int(round(float(coords[3]))))
+                if x2 - x1 >= 14 and y2 - y1 >= 14:
+                    persons.append((x1, y1, x2, y2, float(box.conf.item())))
     return heads, persons
 
 
@@ -292,11 +352,14 @@ def scan_static_image(
     image_pose_estimator: HeadPoseEstimator,
     gallery: Dict[str, dict],
     yolo_head_model: Optional[YOLO] = None,
+    yolo_person_model: Optional[YOLO] = None,
 ) -> Tuple[np.ndarray, int, int, int]:
     """Quét ảnh tĩnh, giữ Head count và Person count độc lập."""
     enhanced, _ = preprocessor.enhance_illumination(bgr_image)
     face_dets = face_engine.detect_faces(enhanced)
-    yolo_heads, yolo_people = _detect_yolo_classes(yolo_head_model, bgr_image)
+    yolo_heads, yolo_people = _detect_yolo_classes(
+        yolo_head_model, bgr_image, person_model=yolo_person_model
+    )
     detections = _fuse_faces_and_heads(face_dets, yolo_heads)
     rgb = cv2.cvtColor(enhanced, cv2.COLOR_BGR2RGB)
     pose_faces = image_pose_estimator.process(rgb)
@@ -365,10 +428,12 @@ def scan_static_image(
 def main() -> None:
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     db = AttendanceDB()
-    gallery = db.load_gallery(only_active=True)
-    gallery_sig = db.get_gallery_signature()
     server_url = os.environ.get("SMART_ROOM_SERVER_URL", "http://127.0.0.1:8080").rstrip("/")
-    sync = ClassroomSync(server_url, os.environ.get("SMART_ROOM_CAMERA_TOKEN", ""))
+    sync = ClassroomSync(
+        server_url,
+        os.environ.get("SMART_ROOM_CAMERA_TOKEN", ""),
+        outbox_db=db,
+    )
     try:
         dashboard = sync.connect()
     except Exception as error:
@@ -376,10 +441,19 @@ def main() -> None:
         return
     session_id = int(dashboard["session"]["id"])
     session_class_name = dashboard["session"]["class_name"]
+    gallery = db.load_gallery(only_active=True, class_name=session_class_name)
+    gallery_sig = db.get_gallery_signature(session_class_name)
     checked_in_students = {
         row["student_id"]: {**row, "time": row["checked_in_at"][11:19]}
         for row in dashboard["attendance"]
     }
+
+    try:
+        _require_head_model(YOLO_HEAD_CAMERA_MODEL_PATH)
+    except FileNotFoundError as error:
+        print(f"[SMART ROOM] {error}")
+        sync.close()
+        return
 
     preprocessor = ImagePreprocessor()
     tracker = PersonTracker()
@@ -391,11 +465,17 @@ def main() -> None:
 
     camera: Optional[cv2.VideoCapture] = None
     camera_index: Optional[int] = None
+    camera_retry_enabled = True
+    camera_read_monitor = CameraReadMonitor(CAMERA_READ_FAILURE_LIMIT)
+    last_camera_retry_t = float("-inf")
+    last_camera_rescan_t = float("-inf")
     video_pose: Optional[HeadPoseEstimator] = None
     image_pose: Optional[HeadPoseEstimator] = None
     face_engine: Optional[FaceRecognitionEngine] = None
     yolo_cam_head: Optional[YOLO] = None
     yolo_img_head: Optional[YOLO] = None
+    yolo_cam_person: Optional[YOLO] = None
+    yolo_img_person: Optional[YOLO] = None
     cached_yolo_heads: List[Tuple[int, int, int, int, float]] = []
     cached_yolo_people: List[Tuple[int, int, int, int, float]] = []
 
@@ -455,10 +535,21 @@ def main() -> None:
             yolo_img_head = YOLO(str(YOLO_HEAD_IMAGE_MODEL_PATH))
         else:
             yolo_img_head = yolo_cam_head
+        if YOLO_PERSON_MODEL_PATH is not None:
+            if not is_yolo_model_path_available(YOLO_PERSON_MODEL_PATH):
+                raise FileNotFoundError(f"Person specialist weights not found: {YOLO_PERSON_MODEL_PATH}")
+            yolo_cam_person = YOLO(str(YOLO_PERSON_MODEL_PATH))
+            names = yolo_cam_person.names
+            if isinstance(names, list):
+                names = dict(enumerate(names))
+            if len(names) != 1 or [str(v).strip().lower() for v in names.values()] != ["person"]:
+                raise ValueError(f"SMART_ROOM_PERSON_MODEL must be a one-class Person YOLO26n: {names}")
+            yolo_img_person = yolo_cam_person
         camera, camera_index = find_next_camera(-1)
         if camera is None:
             mode = "image"
-            set_banner("Khong tim thay camera (0-5). Bam NAP ANH de quet anh tu may.", 8.0)
+            set_banner("Chua thay camera. Dang tu dong tim lai Camo/webcam; bam NAP ANH de dung o anh tinh.", 8.0)
+        last_camera_rescan_t = time.monotonic() - CAMERA_RESCAN_INTERVAL_SECONDS
 
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
         cv2.resizeWindow(WINDOW_NAME, CAMERA_WIDTH, CAMERA_HEIGHT)
@@ -466,7 +557,7 @@ def main() -> None:
 
         fps_smooth = 0.0
         detection_fps_smooth = 0.0
-        prev_loop_t = time.monotonic()
+        prev_loop_t = None
         last_server_sync_t = 0.0
         last_gallery_sync_t = 0.0
         last_head_detection_t = float("-inf")
@@ -475,11 +566,42 @@ def main() -> None:
         while True:
             preview_source = None
             now = time.monotonic()
+            if (camera is None and camera_retry_enabled
+                    and reconnect_due(now, last_camera_retry_t, CAMERA_RECONNECT_INTERVAL_SECONDS)):
+                last_camera_retry_t = now
+                reconnected_camera = None
+                reconnected_index = camera_index
+                if camera_index is not None:
+                    reconnected_camera = open_camera(camera_index)
+                if (reconnected_camera is None
+                        and reconnect_due(now, last_camera_rescan_t, CAMERA_RESCAN_INTERVAL_SECONDS)):
+                    last_camera_rescan_t = now
+                    reconnected_camera, reconnected_index = find_next_camera(
+                        camera_index if camera_index is not None else -1
+                    )
+                if reconnected_camera is not None:
+                    camera = reconnected_camera
+                    camera_index = reconnected_index
+                    mode = "camera"
+                    camera_read_monitor.reset()
+                    tracker.reset()
+                    count_filter.reset()
+                    body_tracker.reset()
+                    body_count_filter.reset()
+                    attention_monitor.reset()
+                    liveness_tracker.reset()
+                    latest_pose_faces = []
+                    cached_yolo_heads = []
+                    cached_yolo_people = []
+                    last_yolo_detection_t = None
+                    set_banner(f"Camera da ket noi lai o index {camera_index}.", 5.0)
             dashboard, sync_error = sync.snapshot()
             current_session = dashboard["session"]
             if int(current_session["id"]) != session_id:
                 session_id = int(current_session["id"])
                 session_class_name = current_session["class_name"]
+                gallery = db.load_gallery(only_active=True, class_name=session_class_name)
+                gallery_sig = db.get_gallery_signature(session_class_name)
                 tracker.reset()
                 count_filter.reset()
                 body_tracker.reset()
@@ -492,18 +614,28 @@ def main() -> None:
                 row["student_id"]: {**row, "time": row["checked_in_at"][11:19]}
                 for row in dashboard["attendance"]
             }
-            dt_loop = max(now - prev_loop_t, 1e-4)
+            # The first iteration has no completed frame interval.
+            if prev_loop_t is not None and now > prev_loop_t:
+                sample_fps = 1.0 / (now - prev_loop_t)
+                if sample_fps <= 120:
+                    fps_smooth = (0.85 * fps_smooth + 0.15 * sample_fps
+                                  if fps_smooth else sample_fps)
             prev_loop_t = now
-            fps_smooth = 0.85 * fps_smooth + 0.15 * (1.0 / dt_loop)
 
             if mode == "camera" and camera is not None:
                 ok, frame = camera.read()
                 if not ok:
-                    set_banner("Mat tin hieu camera! Thu bam C de doi camera hoac NAP ANH.", 6.0)
-                    camera.release()
-                    camera = None
-                    mode = "image"
+                    if camera_read_monitor.observe(False):
+                        time.sleep(0.03)
+                    else:
+                        set_banner("Mat tin hieu camera; dang tu dong ket noi lai Camo/webcam.", 6.0)
+                        camera.release()
+                        camera = None
+                        mode = "image"
+                        camera_retry_enabled = True
+                        camera_read_monitor.reset()
                     continue
+                camera_read_monitor.observe(True)
 
                 preview_source = cv2.flip(frame, 1)
                 frame = preview_source
@@ -523,7 +655,9 @@ def main() -> None:
                     if preprocessor.validate_roi_ch5(enhanced_bgr, det["box"])
                 ]
                 if yolo_cam_head is not None and now - last_head_detection_t >= CAMERA_HEAD_INTERVAL_SECONDS:
-                    cached_yolo_heads, cached_yolo_people = _detect_yolo_classes(yolo_cam_head, scan_frame)
+                    cached_yolo_heads, cached_yolo_people = _detect_yolo_classes(
+                        yolo_cam_head, scan_frame, person_model=yolo_cam_person
+                    )
                     detection_finished_t = time.monotonic()
                     if last_yolo_detection_t is not None:
                         detection_dt = max(detection_finished_t - last_yolo_detection_t, 1e-4)
@@ -685,8 +819,8 @@ def main() -> None:
                             "session_id": session_id,
                             "student_id": sid_known if can_trust_id else None,
                             "track_id": tr["id"],
-                            "event_type": f"HUONG DAU LECH LAU: {att_info.get('reason') or 'CHUA RO'}",
-                            "duration_sec": INATTENTIVE_AFTER_SECONDS,
+                            "event_type": f"HUONG DAU LECH (CHAM NGUONG): {att_info.get('reason') or 'CHUA RO'}",
+                            "duration_sec": att_info.get("observed_duration_sec", INATTENTIVE_AFTER_SECONDS),
                         })
 
                     # Vẽ bounding box, danh tính, hướng đầu quan sát và trạng thái liveness
@@ -740,9 +874,9 @@ def main() -> None:
                 # Đồng bộ hồ sơ khuôn mặt mới duyệt từ Web/Dashboard mỗi 5 giây
                 if now - last_gallery_sync_t >= 5.0:
                     last_gallery_sync_t = now
-                    new_sig = db.get_gallery_signature()
+                    new_sig = db.get_gallery_signature(session_class_name)
                     if new_sig != gallery_sig:
-                        gallery = db.load_gallery(only_active=True)
+                        gallery = db.load_gallery(only_active=True, class_name=session_class_name)
                         gallery_sig = new_sig
                         tracker.reset()
                         attention_monitor.reset()
@@ -768,12 +902,18 @@ def main() -> None:
                             "detection_fps": detection_fps_smooth,
                             "observed_count": head_count,
                             "person_count": person_count,
-                            "head_confidence": YOLO_HEAD_CONF_THRESHOLD,
-                            "person_confidence": YOLO_HEAD_CONF_THRESHOLD,
+                            "head_confidence": YOLO_HEAD_COUNT_MIN_CONFIDENCE,
+                            "person_confidence": (
+                                YOLO_PERSON_SPECIALIST_CONF_THRESHOLD
+                                if yolo_cam_person is not None else YOLO_PERSON_CONF_THRESHOLD
+                            ),
                             "cpu_usage_percent": psutil.cpu_percent(interval=None),
                             "ram_usage_percent": ram.percent,
                             "app_memory_mb": psutil.Process().memory_info().rss / (1024 * 1024),
-                            "model_name": YOLO_HEAD_CAMERA_MODEL_PATH.name,
+                            "model_name": (
+                                f"{YOLO_HEAD_CAMERA_MODEL_PATH.name}+{_model_display_name(YOLO_PERSON_MODEL_PATH)}"
+                                if yolo_cam_person is not None else YOLO_HEAD_CAMERA_MODEL_PATH.name
+                            ),
                             "input_resolution": f"{scan_frame.shape[1]}x{scan_frame.shape[0]}",
                             "camera_index": camera_index,
                             "unknown_count": unknown_cnt,
@@ -895,11 +1035,14 @@ def main() -> None:
                 ]
             draw_buttons(frame, btns, button_rects)
             preview = compose_preview(preview_source, scan_frame, frame) if preview_source is not None else frame
-            cv2.imshow(WINDOW_NAME, preview)
-
-            # Kiểm tra người dùng đóng cửa sổ bằng nút X (fix SR-12)
-            if cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1:
+            # imshow recreates a window closed during the previous waitKey.
+            try:
+                visible = cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE)
+            except cv2.error:
+                break  # Win32 discards the handle when X is pressed.
+            if visible < 1:
                 break
+            cv2.imshow(WINDOW_NAME, preview)
 
             key = cv2.waitKey(1) & 0xFF
             action = pending_action["value"]
@@ -931,6 +1074,7 @@ def main() -> None:
                     cv2.WINDOW_FULLSCREEN if fullscreen else cv2.WINDOW_NORMAL,
                 )
             elif key in (ord("c"), ord("C")) or action == "switch_camera":
+                camera_retry_enabled = True
                 old_index = camera_index
                 if camera is not None:
                     camera.release()
@@ -940,10 +1084,11 @@ def main() -> None:
                 if next_cam is None:
                     camera = open_camera(old_index) if old_index is not None else None
                     mode = "camera" if camera is not None else "image"
-                    set_banner(f"Khong thay cam khac (0-{MAX_CAMERA_INDEX}). Kiem tra Camo/add-on; thu backend MSMF.", 8.0)
+                    set_banner(f"Khong thay cam khac (0-{MAX_CAMERA_INDEX}); se tu dong thu lai Camo/webcam.", 8.0)
                 else:
                     camera, camera_index = next_cam, next_idx
                     mode = "camera"
+                    camera_read_monitor.reset()
                     tracker.reset()
                     count_filter.reset()
                     body_tracker.reset()
@@ -974,11 +1119,13 @@ def main() -> None:
                         pass
             elif action == "capture_scan" and mode == "camera" and scan_frame is not None:
                 image_frame, total_f, rec_f, people_f = scan_static_image(
-                    scan_frame, preprocessor, face_engine, image_pose, gallery, yolo_img_head
+                    scan_frame, preprocessor, face_engine, image_pose, gallery,
+                    yolo_img_head, yolo_img_person
                 )
                 mode = "image"
                 set_banner(f"Da chup & quet: {total_f} dau, {people_f} nguoi; nhan dien {rec_f} ten.", 5.0)
             elif action == "open_image":
+                camera_retry_enabled = False
                 img_path = choose_image_file()
                 if img_path:
                     loaded = imread_unicode(img_path)
@@ -986,15 +1133,18 @@ def main() -> None:
                         set_banner(f"Khong doc duoc anh: {Path(img_path).name}", 5.0)
                     else:
                         image_frame, total_f, rec_f, people_f = scan_static_image(
-                            loaded, preprocessor, face_engine, image_pose, gallery, yolo_img_head
+                            loaded, preprocessor, face_engine, image_pose, gallery,
+                            yolo_img_head, yolo_img_person
                         )
                         mode = "image"
                         set_banner(f"Da quet {Path(img_path).name}: {total_f} dau, {people_f} nguoi; {rec_f} nhan dien.", 5.0)
             elif action == "camera":
+                camera_retry_enabled = True
                 if camera is None:
                     camera, camera_index = find_next_camera(-1)
                 if camera is not None:
                     mode = "camera"
+                    camera_read_monitor.reset()
                     tracker.reset()
                     count_filter.reset()
                     body_tracker.reset()
@@ -1002,7 +1152,7 @@ def main() -> None:
                     attention_monitor.reset()
                     latest_pose_faces = []
                 else:
-                    set_banner("Khong tim thay camera kha dung.", 4.0)
+                    set_banner("Chua thay camera; SMART ROOM se tu dong thu lai.", 6.0)
             elif action == "export_csv":
                 csv_path = db.export_session_csv(session_id, session_class_name)
                 if csv_path is not None:

@@ -17,7 +17,13 @@ YOLO_HEAD_CAMERA_MODEL_PATH = Path(os.environ.get(
     "SMART_ROOM_HEAD_MODEL", MODELS_DIR / "yolo26n-head-person.pt"
 )).expanduser()
 YOLO_HEAD_IMAGE_MODEL_PATH = YOLO_HEAD_CAMERA_MODEL_PATH
+_person_model_env = os.environ.get("SMART_ROOM_PERSON_MODEL", "").strip()
+YOLO_PERSON_MODEL_PATH = Path(_person_model_env).expanduser() if _person_model_env else None
 YOLO_HEAD_CONF_THRESHOLD = 0.05
+YOLO_PERSON_CONF_THRESHOLD = 0.35
+YOLO_PERSON_SPECIALIST_CONF_THRESHOLD = float(os.environ.get("SMART_ROOM_PERSON_CONF", "0.23"))
+YOLO_PERSON_SPECIALIST_IMAGE_SIZE = int(os.environ.get("SMART_ROOM_PERSON_IMAGE_SIZE", "640"))
+YOLO_HEAD_COUNT_MIN_CONFIDENCE = 0.40
 YOLO_HEAD_IMAGE_SIZE = 960
 
 
@@ -31,12 +37,15 @@ MAX_CAMERA_INDEX = 5
 CAMERA_WIDTH = 1280
 CAMERA_HEIGHT = 720
 CAMERA_FPS = 30
+CAMERA_READ_FAILURE_LIMIT = 3
+CAMERA_RECONNECT_INTERVAL_SECONDS = 2.0
+CAMERA_RESCAN_INTERVAL_SECONDS = 10.0
 # Giới hạn độ phân giải xử lý thực, kể cả khi webcam ảo trả về 1080p.
 CAMERA_PROCESS_MAX_WIDTH = 960
 CAMERA_POSE_MAX_WIDTH = 640
 CAMERA_HEAD_INTERVAL_SECONDS = 0.30
 CAMERA_UNKNOWN_REFRESH_FRAMES = 4
-WINDOW_NAME = "SMART ROOM | Nhan dien - Diem danh - Giam sat tap trung"
+WINDOW_NAME = "SMART ROOM | Phat hien - Diem danh - Quan sat huong dau"
 DEBUG_WINDOW_NAME = "SMART ROOM | Pipeline Xu ly anh so (Chuong 5)"
 
 # Tiền xử lý ảnh số (CIELAB Adaptive Gamma + CLAHE + Chương 5 Segmentation)
