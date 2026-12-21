@@ -1,6 +1,6 @@
 # Báo cáo fine-tune YOLO26n Head + Person
 
-Cập nhật 21/12/2026.
+Cập nhật 22/12/2026.
 
 ## Run đã thực hiện
 
@@ -30,3 +30,9 @@ Fine-tune cải thiện Person mAP50/Recall nhưng làm giảm Head P/mAP50 và 
 Candidate được fine-tune thêm 8 epoch từ checkpoint stage 1 (không resume optimizer state), cùng dataset v3, CPU, imgsz 640, batch 4, seed 2026. Logged training time là 3.885 giây. General validation per-class Head P/R/mAP50/mAP50–95 = 74,4/69,6/69,3/41,9%, Person = 51,8/57,7/43,7/25,0%.
 
 Trên independent test ở ngưỡng 0,05, Person P/R/mAP50 tăng lên 42,6/73,6/48,9%, trong khi Head mAP50 giảm còn 63,9%. Ở ngưỡng chọn trên validation riêng cho từng class, Person detection/counted accuracy tăng nhẹ nhưng Head detection/counting suy giảm. Không thay model mặc định. Bảng đầy đủ tại [extended fine-tune benchmark](extended_finetune_benchmark.md).
+
+## Fine-tune ở imgsz 960, dừng sau hai epoch
+
+Thử nghiệm khởi tạo trực tiếp từ baseline, dùng lại 1.570 ảnh train/585 ảnh general validation, batch 2, CPU, seed 2026. Hai epoch đầy đủ mất 2.216 giây; process được dừng trong epoch 3 sau khi kết quả target validation không cho thấy cải thiện đồng thời cho Head và Person. Checkpoint epoch 2 lưu local trong `.codex-build/`, SHA-256 `512b38ef1ba7a77c0ec11bcaada6d6af38e2f87d97d12ec21e07a1aaf866d2c4`.
+
+Tại 960 px, ngưỡng được chọn trên 59 ảnh validation bằng cách tối đa hóa minimum của Precision, Recall và Counting Accuracy từng class. Trên independent test 100 ảnh, candidate Head P/R/Counting Accuracy là 69,9/64,2/67,35% so với baseline 82,0/66,4/72,23%. Person candidate là 57,7/57,3/66,85% so với baseline 53,7/45,3/67,65%. **Không thay baseline**. Bảng đầy đủ và phương pháp tại [960 px epoch-2 A/B](highres_finetune_epoch2.md).
