@@ -30,6 +30,8 @@ Fine-tune trước đó từ candidate được mô tả ở [extended fine-tune
 
 Thêm stress test Head trên SCUT-HEAD Part A: ở subset test 4–5 heads (27 ảnh), ngưỡng chọn từ 25 ảnh validation cho Precision 72,5%, Recall 54,5% và Counting Accuracy 62,8%. Toàn bộ test 500 ảnh cho Precision 81,1%, Recall 70,7% và Counting Accuracy 69,3%. Đây là Head-only dataset, không cho phép kết luận Person; xem [SCUT low-density benchmark](scut_head_low_density_benchmark.md).
 
+Thử baseline tại `imgsz=1280` trên cùng tập 4–5 người cũng không đạt: ngưỡng từ validation cho Head P/R/Counting Accuracy 79,8/61,5/66,3% trên independent test; Person 51,2/45,6/65,7%. Detector loop đạt 7,72 FPS, chậm hơn cấu hình 960 px. Giữ mặc định hiện tại; xem [input-size validation](input_size_validation.md). Một fine-tune 960 px từ baseline đang chạy; chưa có checkpoint/result để đánh giá.
+
 ## Lệnh chạy
 
 ```powershell

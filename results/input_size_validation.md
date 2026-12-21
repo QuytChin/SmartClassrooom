@@ -21,3 +21,23 @@ python evaluation/evaluate_scut_head.py --split val --model v8s-head.pt --confid
 ```
 
 Per-image logs stay in ignored `outputs/`; aggregate values above are preserved for analysis.
+
+## YOLO26n dual-class baseline on the 4–5-person Open Images holdout
+
+To check whether larger inference input helps the current dual-class model detect small heads, the existing 59-image target validation and 100-image independent test were swept at 1280 px. Head threshold `0.50` and Person threshold `0.30` were selected on validation by maximizing the minimum of Precision, Recall and Counting Accuracy over the tested confidence grid. The same thresholds were then applied to the test split.
+
+| Split | Class / confidence | Precision | Recall | mAP50 | mAP50–95 | Count MAE | Counting Accuracy | Exact Count Rate |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Validation (59) | Head / 0.50 | 83.4% | 75.8% | 69.7% | 36.1% | 0.78 | 75.93% | 52.5% |
+| Validation (59) | Person / 0.30 | 54.2% | 53.7% | 33.9% | 15.7% | 1.32 | 70.42% | 35.6% |
+| Independent test (100) | Head / 0.50 | 79.8% | 61.5% | 57.6% | 33.8% | 1.25 | 66.29% | 37.0% |
+| Independent test (100) | Person / 0.30 | 51.2% | 45.6% | 31.1% | 14.0% | 1.58 | 65.65% | 26.0% |
+
+Detector-loop timing was 146.4 ms/image (6.83 FPS) on validation and 129.5 ms/image (7.72 FPS) on test. At the previously selected 960 px baseline settings, the test Head result was 81.5% Precision, 68.4% Recall and 73.79% Counting Accuracy; Person was 56.1%, 44.0% and 65.85%. Thus 1280 px does not improve the holdout and is slower. Keep the default input size unchanged. No threshold at 1280 px met all three 80% targets on the independent test.
+
+Reproduction outputs are local and ignored:
+
+```powershell
+python evaluation/sweep_head_person_thresholds.py --data .codex-build/datasets/openimages_target_val_v1 --split val --model models/yolo26n-head-person.pt --imgsz 1280 --output .codex-build/results/baseline_target_val_1280_sweep.csv
+python evaluation/sweep_head_person_thresholds.py --data .codex-build/datasets/openimages_head_person_test_v1 --split test --model models/yolo26n-head-person.pt --imgsz 1280 --output .codex-build/results/baseline_test_1280_sweep.csv
+```
