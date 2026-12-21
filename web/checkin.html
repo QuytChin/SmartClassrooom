@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>SMART ROOM — Check-in Khuôn Mặt</title>
+  <style>
+    :root { color-scheme:light; --ink:#18342a; --muted:#64776d; --line:#dce8df; --blue:#166534; --green:#15803d; --canvas:#f4f7f4; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; min-height:100dvh; display:flex; justify-content:center; background:radial-gradient(circle at 50% -10%,#eaf4ed 0,var(--canvas) 46%,#f8faf8 100%); color:var(--ink); font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    button,input { font:inherit; }
+    button:focus-visible,input:focus-visible { outline:3px solid #86efac; outline-offset:2px; }
+    .mobile-shell { width:100%; max-width:520px; padding:16px 16px max(24px,env(safe-area-inset-bottom)); }
+    .mobile-brand { display:flex; align-items:center; gap:11px; margin:4px 4px 14px; }
+    .brand-mark { display:grid; place-items:center; width:42px; height:42px; border-radius:13px; background:linear-gradient(145deg,#166534,#064e3b); color:#fff; font-weight:850; letter-spacing:-.06em; box-shadow:0 5px 14px rgba(20,83,45,.18); }
+    .brand-name { color:var(--ink); font-size:15px; font-weight:800; letter-spacing:.02em; }
+    .brand-caption { margin-top:1px; color:var(--muted); font-size:12px; }
+    .diag-bar { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 12px; padding:10px 11px; border:1px solid var(--line); border-radius:14px; background:rgba(255,255,255,.82); }
+    .pill { padding:5px 9px; border-radius:999px; background:#f1f5f9; color:#475569; font-size:11px; font-weight:700; }
+    .pill.ok { background:#e8f7f0; color:#047857; }.pill.err { background:#fff1f2; color:#b91c1c; }.pill.warn { background:#fff7e6; color:#a16207; }
+    .kiosk-card { padding:20px; background:#fff; border:1px solid var(--line); border-radius:22px; box-shadow:0 18px 46px rgba(24,52,42,.07); }
+    .intro { margin:0 2px 16px; }
+    .intro h1 { margin:0; color:var(--ink); font-size:22px; line-height:1.2; letter-spacing:-.035em; }
+    .intro p { margin:6px 0 0; color:var(--muted); font-size:13px; }
+    .tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; margin:0 0 16px; border:1px solid var(--line); border-radius:13px; background:#f2f7f3; }
+    .tab-btn { min-height:42px; padding:8px 10px; border:0; border-radius:10px; background:transparent; color:#64748b; font-size:13px; font-weight:700; cursor:pointer; }
+    .tab-btn.active { background:#fff; color:#14532d; box-shadow:0 2px 7px rgba(24,52,42,.12); }
+    .form-box { display:flex; flex-direction:column; gap:9px; margin:0 0 16px; }
+    #fullNameField { display:grid; gap:9px; margin-top:5px; }
+    .field-label { display:block; margin:0; color:#40584a; font-size:12px; font-weight:750; }
+    .input { width:100%; min-height:46px; padding:11px 13px; border:1px solid #cbd5e1; border-radius:11px; background:#fff; color:var(--ink); font-size:16px; }
+    .input:focus { border-color:#4d9d70; outline:3px solid #d9f0e1; }
+    .circle-stage { position:relative; width:min(270px,68vw); height:min(270px,68vw); margin:7px auto 18px; }
+    .ring-svg { position:absolute; inset:-6px; width:calc(100% + 12px); height:calc(100% + 12px); transform:rotate(-90deg); pointer-events:none; }
+    .ring-bg { fill:none; stroke:#dce8df; stroke-width:5; }
+    .ring-prog { fill:none; stroke:#15803d; stroke-width:5; stroke-linecap:round; stroke-dasharray:848; stroke-dashoffset:848; transition:stroke-dashoffset .18s ease,stroke .2s ease; }
+    .circle-cam { position:relative; width:100%; height:100%; overflow:hidden; border:1px solid #dbe3ed; border-radius:50%; background:#334155; box-shadow:inset 0 0 0 5px rgba(255,255,255,.72); }
+    video { width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+    .silhouette { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    .guide-text { min-height:46px; margin-bottom:8px; color:var(--ink); text-align:center; font-size:17px; line-height:1.4; font-weight:750; }
+    .sub-status { min-height:22px; margin-bottom:5px; color:var(--muted); text-align:center; font-size:13px; }
+    .sub-status.ok { color:var(--green); font-weight:700; }.sub-status.err { color:#b91c1c; font-weight:700; }
+    .diag-detail { min-height:16px; margin-bottom:12px; color:#64748b; text-align:center; font-size:11px; }
+    .btn-primary,.btn-secondary { display:block; width:100%; min-height:48px; padding:12px 16px; border-radius:12px; font-size:15px; font-weight:750; cursor:pointer; }
+    .btn-primary { border:0; background:linear-gradient(135deg,#166534,#14532d); color:#fff; box-shadow:0 5px 12px rgba(20,83,45,.18); transition:transform .15s,box-shadow .15s; }
+    .btn-primary:not(:disabled):hover { transform:translateY(-1px); box-shadow:0 7px 16px rgba(20,83,45,.24); }
+    .btn-primary:disabled { background:#cbd5e1; color:#64748b; box-shadow:none; cursor:not-allowed; }
+    .btn-secondary { display:none; margin-top:9px; border:1px solid #cbd5e1; background:#fff; color:#334155; }
+    .privacy-note { margin:14px 4px 0; color:var(--muted); text-align:center; font-size:11px; }
+    .guide-text:empty,.diag-detail:empty,.sub-status:empty { display:none; }
+    .sub-status.ok { animation:pop .3s ease-out; }
+    .sub-status.err { background:#fff1f2; padding:8px; border-radius:10px; }
+    .loader { width:32px; height:32px; border:4px solid #dce8df; border-top-color:#166534; border-radius:50%; margin:16px auto; animation:spin .8s linear infinite; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+    @keyframes pop { from { opacity:0; transform:translateY(4px); } }
+    .hidden { display:none !important; }
+    @media (max-width:400px) { .mobile-shell { padding:10px 10px max(18px,env(safe-area-inset-bottom)); }.kiosk-card { padding:16px; border-radius:18px; }.intro h1 { font-size:20px; }.tab-btn { font-size:12px; } }
+    @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; } }
+  </style>
+</head>
+<body>
+  <main class="mobile-shell">
+  <header class="mobile-brand">
+    <div class="brand-mark" aria-hidden="true">SR</div>
+    <div><div class="brand-name">SMART ROOM</div><div class="brand-caption">Điểm danh lớp học</div></div>
+  </header>
+  <!-- Trạng thái kết nối và camera -->
+  <div class="diag-bar" role="status" aria-live="polite">
+    <span class="pill" id="pillNet">Server: ...</span>
+    <span class="pill" id="pillHttps">HTTPS: ...</span>
+    <span class="pill" id="pillCam">Camera: đang mở...</span>
+  </div>
+  <section class="kiosk-card" aria-labelledby="pageTitle">
+  <div class="intro">
+    <h1 id="pageTitle">Xác thực điểm danh</h1>
+    <p id="pageCaption">Đặt khuôn mặt vào khung hình và làm theo hướng dẫn.</p>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Tác vụ sinh viên">
+    <button type="button" class="tab-btn active" role="tab" aria-selected="true" id="tabCheckin" onclick="switchMode('checkin')">Check-in Điểm danh</button>
+    <button type="button" class="tab-btn" role="tab" aria-selected="false" id="tabEnroll" onclick="switchMode('enroll')">Đăng ký khuôn mặt</button>
+  </div>
+
+  <div class="form-box hidden" id="enrollmentFields">
+    <label class="field-label" for="studentId">Mã số sinh viên</label>
+    <input class="input" id="studentId" placeholder="Ví dụ: 24110247" aria-label="Mã số sinh viên" autocomplete="off" />
+    <div id="fullNameField" class="hidden">
+      <label class="field-label" for="fullName">Họ và tên</label>
+      <input class="input" id="fullName" placeholder="Nhập họ và tên sinh viên" aria-label="Họ và tên sinh viên" autocomplete="name" />
+    </div>
+  </div>
+  <div class="circle-stage">
+    <svg class="ring-svg" viewBox="0 0 282 282">
+      <circle class="ring-bg" cx="141" cy="141" r="135"></circle>
+      <circle class="ring-prog" id="ringProg" cx="141" cy="141" r="135"></circle>
+    </svg>
+    <div class="circle-cam">
+      <video id="video" autoplay playsinline muted></video>
+      <svg class="silhouette" viewBox="0 0 276 276" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <mask id="headCutout">
+            <rect width="276" height="276" fill="white" />
+            <path d="M138 24 C95 24 72 56 72 104 C72 120 75 135 80 147 C74 150 72 162 76 173 C79 181 84 185 88 187 C95 206 105 218 110 225 L108 244 C82 252 62 264 56 276 L220 276 C214 264 194 252 168 244 L166 225 C171 218 181 206 188 187 C192 185 197 181 200 173 C204 162 202 150 196 147 C201 135 204 120 204 104 C204 56 181 24 138 24 Z" fill="black" />
+          </mask>
+        </defs>
+        <rect width="276" height="276" fill="rgba(55, 65, 81, 0.55)" mask="url(#headCutout)" />
+      </svg>
+    </div>
+  </div>
+
+  <div id="loader" class="loader hidden" role="status" aria-label="Đang xử lý"></div>
+  <div aria-live="polite" class="guide-text" id="guideText">Vui lòng giữ khuôn mặt hướng thẳng vào camera</div>
+  <div class="sub-status" role="status" id="subStatus"></div>
+  <div class="diag-detail" id="diagDetail"></div>
+
+  <button class="btn-primary" id="actionBtn" onclick="startProcess()" disabled>Đang chờ camera sẵn sàng...</button>
+  <button class="btn-secondary" id="manualBtn" onclick="requestManualApproval()">Gửi yêu cầu giảng viên xác nhận thủ công</button>
+  <p class="privacy-note">Chỉ tiếp tục khi bạn đồng ý dùng khuôn mặt để xác minh điểm danh.</p>
+
+  <canvas id="canvas" width="480" height="480" class="hidden"></canvas>
+  </section>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(window.location.search || window.location.hash.slice(1));
+    const qrToken = params.get("token") || "";
+    const sessionId = Number(params.get("session") || 0);
+    const MAX_RETRIES = 3;
+
+    let currentMode = "checkin";
+    let retryCount = 0;
+    let cameraReady = false;
+    let sessionValid = false;
+    let sessionStatusTimer = null;
+    let cameraStream = null;
+    let cameraInitializationStarted = false;
+
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const guideText = document.getElementById("guideText");
+    const subStatus = document.getElementById("subStatus");
+    const diagDetail = document.getElementById("diagDetail");
+    const actionBtn = document.getElementById("actionBtn");
+    const manualBtn = document.getElementById("manualBtn");
+    const ringProg = document.getElementById("ringProg");
+
+    function setPill(id, text, cls) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = "pill " + cls;
+    }
+
+    function setRing(percent, color = "#10b981") {
+      const total = 848;
+      ringProg.style.stroke = color;
+      ringProg.style.strokeDashoffset = total - (total * Math.max(0, Math.min(100, percent))) / 100;
+    }
+
+    function setStatus(text, cls = "", detail = "") {
+      subStatus.textContent = text;
+      subStatus.className = "sub-status " + cls;
+      diagDetail.textContent = detail;
+    }
+
+    let processing = false;
+    function updateActionButtonLabel() {
+      if (processing) return;
+      if (!sessionValid) {
+        actionBtn.disabled = true;
+        actionBtn.textContent = "Buổi học đã đóng hoặc QR đã hết hạn";
+        return;
+      }
+      if (!cameraReady) {
+        actionBtn.disabled = true;
+        actionBtn.textContent = "Đang chờ camera sẵn sàng...";
+        return;
+      }
+      actionBtn.disabled = false;
+      actionBtn.textContent =
+        currentMode === "checkin" ? "Bắt đầu xác minh khuôn mặt" : "Bắt đầu đăng ký khuôn mặt";
+    }
+
+    function stopCamera() {
+      if (cameraStream) cameraStream.getTracks().forEach((track) => track.stop());
+      cameraStream = null;
+      video.srcObject = null;
+      cameraReady = false;
+      updateActionButtonLabel();
+    }
+
+    async function refreshSessionStatus(initial = false) {
+      const previouslyValid = sessionValid;
+      try {
+        const response = await fetch("/api/health", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const health = await response.json();
+        sessionValid = Boolean(health.ok && health.session_open && health.session_id === sessionId);
+        if (sessionValid) {
+          setPill("pillNet", `Server: Phiên #${health.session_id}`, "ok");
+        } else {
+          setPill("pillNet", health.session_open ? "QR thuộc buổi khác" : "Buổi học đã đóng", "err");
+          guideText.textContent = health.session_open
+            ? "Buổi học đã thay đổi. Hãy quét QR mới trên dashboard."
+            : "Buổi học đã đóng. Hãy chờ giảng viên mở buổi mới.";
+          setStatus("Camera và thao tác check-in đã dừng vì QR không còn thuộc buổi đang mở.", "err");
+          stopCamera();
+        }
+      } catch (error) {
+        sessionValid = false;
+        setPill("pillNet", "Server: Mất kết nối", "err");
+        actionBtn.disabled = true;
+        actionBtn.textContent = "Đang chờ kết nối máy chủ";
+        if (cameraStream) {
+          setStatus("Mất kết nối máy chủ; check-in đã khóa cho tới khi xác nhận lại phiên.", "err");
+          stopCamera();
+          cameraInitializationStarted = false;
+        }
+      }
+      updateActionButtonLabel();
+      if (!initial && !previouslyValid && sessionValid && !cameraInitializationStarted) {
+        void runDiagnosticsAndCamera();
+      }
+      if (initial && !sessionValid) return false;
+      return sessionValid;
+    }
+
+    function switchMode(mode) {
+      if (!qrToken || !Number.isInteger(sessionId) || sessionId < 1) return;
+      currentMode = mode;
+      document.getElementById("tabCheckin").classList.toggle("active", mode === "checkin");
+      document.getElementById("tabCheckin").setAttribute("aria-selected", String(mode === "checkin"));
+      document.getElementById("tabEnroll").classList.toggle("active", mode === "enroll");
+      document.getElementById("tabEnroll").setAttribute("aria-selected", String(mode === "enroll"));
+      document.getElementById("pageTitle").textContent = mode === "enroll" ? "Đăng ký khuôn mặt" : "Xác thực điểm danh";
+      document.getElementById("pageCaption").textContent = mode === "enroll"
+        ? "Điền MSSV và họ tên. Mỗi tư thế được kiểm tra riêng, có thể làm lại nếu chưa đạt."
+        : "Đặt khuôn mặt vào khung hình và làm theo hướng dẫn.";
+      document.getElementById("enrollmentFields").classList.toggle("hidden", mode !== "enroll");
+      document.getElementById("studentId").classList.toggle("hidden", mode !== "enroll");
+      document.getElementById("fullNameField").classList.toggle("hidden", mode !== "enroll");
+      manualBtn.style.display = "none";
+      guideText.textContent = "Vui lòng giữ khuôn mặt hướng thẳng vào camera";
+      setStatus("");
+      setRing(0);
+      updateActionButtonLabel();
+    }
+
+    async function runDiagnosticsAndCamera() {
+      if (cameraInitializationStarted) return;
+      cameraInitializationStarted = true;
+      if (!qrToken || !Number.isInteger(sessionId) || sessionId < 1) {
+        setPill("pillNet", "QR không hợp lệ", "err");
+        setPill("pillCam", "Camera chưa bật", "");
+        setPill("pillHttps", "Chưa kiểm tra kết nối", "");
+        actionBtn.disabled = true;
+        guideText.textContent = "Hãy quét QR đang hiển thị trên dashboard của giảng viên";
+        setStatus("Không có mã buổi học hợp lệ trong đường dẫn.", "err");
+        return;
+      }
+      // 1. Kiểm tra ngữ cảnh an toàn (HTTPS hoặc localhost)
+      if (window.isSecureContext) {
+        setPill("pillHttps", location.protocol === "https:" ? "HTTPS: OK" : "Localhost: OK", "ok");
+      } else {
+        setPill("pillHttps", "HTTP không an toàn", "err");
+      }
+
+      // 2. Xác nhận QR còn thuộc đúng session đang mở trước khi xin quyền camera.
+      if (sessionStatusTimer === null) sessionStatusTimer = setInterval(refreshSessionStatus, 5000);
+      if (!(await refreshSessionStatus(true))) {
+        cameraInitializationStarted = false;
+        return;
+      }
+
+      // 3. Mở camera và CHỜ videoWidth > 0 thật sự trước khi cho phép chụp
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setPill("pillCam", "Trình duyệt chặn camera", "err");
+        guideText.textContent = "Không mở được camera";
+        setStatus("Hãy mở trang qua đường dẫn HTTPS (Cloudflare Tunnel) thay vì HTTP LAN.", "err");
+        return;
+      }
+      try {
+        setPill("pillCam", "Đang mở camera…", "");
+        cameraStream = await openVideoInput("");
+        if (!sessionValid) { stopCamera(); return; }
+        video.srcObject = cameraStream;
+        await new Promise((resolve, reject) => {
+          const deadline = performance.now() + 8000;
+          const checkReady = () => {
+            if (!cameraStream || performance.now() >= deadline) {
+              reject(new DOMException("No camera frames", "NotReadableError"));
+            } else if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+              resolve();
+            } else {
+              setTimeout(checkReady, 80);
+            }
+          };
+          checkReady();
+        });
+        cameraReady = true;
+        guideText.textContent = "Vui lòng giữ khuôn mặt hướng thẳng vào camera";
+        setPill("pillCam", `Cam: ${video.videoWidth}x${video.videoHeight}`, "ok");
+        updateActionButtonLabel();
+      } catch (err) {
+        stopCamera();
+        if (!sessionValid) return;
+        const name = err && err.name ? err.name : "UnknownError";
+        let reason = "Không mở được camera.";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          reason = "Bạn đã từ chối quyền Camera. Hãy cấp quyền Camera trong cài đặt trình duyệt.";
+        } else if (name === "NotFoundError") {
+          reason = "Không tìm thấy thiết bị Camera trên máy này.";
+        } else if (name === "NotReadableError") {
+          reason = "Không đọc được camera. Hãy chọn camera khác hoặc đóng ứng dụng đang dùng webcam.";
+        }
+        setPill("pillCam", `Lỗi: ${name}`, "err");
+        guideText.textContent = "Camera chưa sẵn sàng";
+        setStatus(reason, "err");
+      } finally {
+      }
+    }
+
+    async function openVideoInput(deviceId) {
+      const device = deviceId ? {deviceId: {exact: deviceId}} : {facingMode: "user"};
+      const formats = [
+        {width: {ideal: 640}, height: {ideal: 480}},
+        {width: {exact: 1280}, height: {exact: 720}, frameRate: {ideal: 30}},
+        {}
+      ];
+      for (const [index, format] of formats.entries()) {
+        if (!sessionValid) throw new Error("Session closed");
+        try {
+          return await navigator.mediaDevices.getUserMedia({video: {...device, ...format}, audio: false});
+        } catch (error) {
+          if (!["NotReadableError", "AbortError", "OverconstrainedError"].includes(error.name)
+              || index === formats.length - 1) throw error;
+          setPill("pillCam", "Đang thử lại camera…", "");
+          await new Promise(resolve => setTimeout(resolve, 750 * (index + 1)));
+        }
+      }
+    }
+
+    function captureFrame() {
+      if (!cameraReady || video.videoWidth === 0) return null;
+      const ctx = canvas.getContext("2d");
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const size = Math.min(vw, vh);
+      const sx = (vw - size) / 2;
+      const sy = (vh - size) / 2;
+      ctx.drawImage(video, sx, sy, size, size, 0, 0, 480, 480);
+      return canvas.toDataURL("image/jpeg", 0.88);
+    }
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    async function guidedEnrollment(sid, fullName) {
+      const steps = ["Nhìn thẳng vào camera", "← Quay nhẹ sang trái", "Quay nhẹ sang phải →",
+                     "↑ Ngẩng mặt lên", "↓ Cúi mặt xuống"];
+      let attempt = "", step = 0, deadline = performance.now() + 10000;
+      let accepted = false;
+      const render = () => {
+        if (accepted) return;
+        const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+        guideText.textContent = (step + 1) + "/5 · " + steps[step] + " · còn " + seconds + " giây";
+        setRing(step * 20, "#15803d");
+
+      };
+      const timer = setInterval(render, 200);
+      try {
+        render();
+        setStatus("Làm lần lượt 5 tư thế. Mỗi bước chỉ hoàn tất khi camera nhận đúng khuôn mặt và hướng.");
+        while (sessionValid && cameraReady) {
+          const left = deadline - performance.now();
+          if (left <= 0) break;
+          const frame = captureFrame();
+          if (!frame) break;
+          const response = await fetch("/api/enroll", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            signal: AbortSignal.timeout(Math.max(2000, Math.ceil(left) + 1000)),
+            body: JSON.stringify({student_id: sid, full_name: fullName, session_id: sessionId,
+                                  token: qrToken, attempt, step, frame})
+          });
+          const result = await response.json();
+          if (!response.ok) {
+
+            setStatus("× Bước này chưa hoàn tất. " + (typeof result.detail === "string" ? result.detail : "Kiểm tra lại thông tin."), "err");
+            return {ok: false, message: typeof result.detail === "string"
+              ? result.detail : "Kiểm tra lại MSSV và họ tên."};
+          }
+          if (result.ok) return result;
+          if (!sessionValid || !cameraReady) break;
+          accepted = result.step > step;
+          if (accepted) {
+            guideText.textContent = "✓ " + steps[step];
+            setRing(result.step * 20);
+            setStatus("Đã nhận mẫu", "ok");
+            await sleep(450);
+          }
+          attempt = result.attempt;
+          step = result.step;
+          deadline = performance.now() + result.remaining * 1000 - (accepted ? 450 : 0);
+          setStatus(accepted ? "" : result.message);
+          accepted = false;
+          render();
+          await sleep(220);
+        }
+
+        return {ok: false, message: "Hết giờ hoặc camera đã dừng. Hãy bắt đầu lại."};
+      } finally {
+        clearInterval(timer);
+      }
+    }
+
+    async function startProcess() {
+      if (processing) return;
+      if (!cameraReady || !sessionValid) return;
+      const sid = currentMode === "enroll" ? document.getElementById("studentId").value.trim() : "";
+      const fullName = document.getElementById("fullName").value.trim();
+      if (currentMode === "enroll" && !sid) {
+        setStatus("Vui lòng nhập Mã số sinh viên trước.", "err");
+        return;
+      }
+      if (currentMode === "enroll" && !fullName) {
+        setStatus("Vui lòng nhập Họ và tên sinh viên.", "err");
+        return;
+      }
+
+      processing = true;
+      const loader = document.getElementById("loader");
+      actionBtn.classList.add("hidden");
+      document.getElementById("enrollmentFields").classList.add("hidden");
+      document.querySelector(".circle-stage").scrollIntoView({block:"center"});
+      if (currentMode === "enroll") document.getElementById("studentId").readOnly = true;
+      document.getElementById("fullName").readOnly = true;
+      document.querySelectorAll(".tab-btn").forEach(tab => tab.disabled = true);
+      actionBtn.disabled = true;
+      setStatus("");
+
+      let audio;
+      try {
+        if (currentMode === "checkin") {
+          try {
+            audio = new AudioContext();
+            void audio.resume().catch(() => {});
+          } catch { /* Visual instructions also work without audio. */ }
+
+          guideText.textContent = "Nhìn thẳng vào camera";
+          setRing(5, "#15803d");
+          await sleep(1800);
+          const frames = [];
+          for (let i = 0; i < 12; i++) {
+            if (!sessionValid || !cameraReady) return;
+            if (i === 3) {
+              guideText.textContent = "Chớp mắt một lần ngay bây giờ";
+              if (audio?.state === "running") {
+                const tone = audio.createOscillator();
+                const gain = audio.createGain();
+                gain.gain.value = 0.06;
+                tone.connect(gain).connect(audio.destination);
+                tone.start();
+                tone.stop(audio.currentTime + 0.14);
+              }
+            }
+            if (i === 6) guideText.textContent = "Quay nhẹ đầu sang một bên";
+            if (i === 9) guideText.textContent = "Nhìn thẳng trở lại";
+            await sleep(250);
+            if (!sessionValid || !cameraReady) return;
+            const frame = captureFrame();
+            if (frame) frames.push(frame);
+            setRing(10 + (i + 1) * 7, "#15803d");
+          }
+          guideText.textContent = "";
+          loader.classList.remove("hidden");
+          setRing(95, "#15803d");
+
+          const res = await fetch("/api/checkin/verify", {
+            signal: AbortSignal.timeout(30000),
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              student_id: "",
+              session_id: sessionId,
+              token: qrToken,
+              frames,
+            }),
+          }).then((r) => r.json());
+
+          loader.classList.add("hidden");
+          const detail = "";
+          if (res.ok) {
+            retryCount = 0;
+            guideText.textContent = "Điểm danh thành công!";
+            setStatus(res.message, "ok", detail);
+            setRing(100, "#10b981");
+            manualBtn.style.display = "none";
+          } else {
+            if (res.code === "QR_EXPIRED") {
+              guideText.textContent = "Mở lại Kiosk từ dashboard hoặc quét QR mới";
+              setStatus(res.message, "err");
+              return;
+            }
+            retryCount += 1;
+            guideText.textContent = ({
+              LIVENESS_FAILED: "Chưa nhận đủ chuyển động. Hãy thử lại theo từng hướng dẫn.",
+              MISMATCH: "Khuôn mặt chưa khớp hồ sơ đã duyệt. Nhìn thẳng, đủ sáng và để mặt trọn trong vòng.",
+              NO_FACE: "Đưa mặt vào giữa vòng tròn và nhìn về phía ánh sáng.",
+              BLURRY: "Tăng ánh sáng và giữ camera cố định."
+            })[res.code] || "Xác minh chưa thành công";
+            setStatus(`${res.message} (Lần ${retryCount}/${MAX_RETRIES})`, "err", detail);
+            setRing(100, "#dc3545");
+          }
+        } else {
+          const res = await guidedEnrollment(sid, fullName);
+          const detail = res.elapsed_ms ? `Xử lý: ${res.elapsed_ms}ms` : "";
+          if (res.ok) {
+            guideText.textContent = res.profile_status === "active"
+              ? "Đăng ký khuôn mặt thành công!"
+              : "Đã gửi hồ sơ chờ giảng viên duyệt";
+            setStatus(res.message, "ok", detail);
+            setRing(100, "#10b981");
+          } else {
+            guideText.textContent = "Đăng ký chưa đạt yêu cầu";
+            setStatus(res.message, "err", detail);
+            setRing(100, "#dc3545");
+          }
+        }
+      } catch (e) {
+        guideText.textContent = "Mất kết nối máy chủ";
+        setStatus("Không thể gửi dữ liệu tới server.", "err");
+        setRing(100, "#ef4444");
+      } finally {
+        loader.classList.add("hidden");
+        actionBtn.classList.remove("hidden");
+        document.getElementById("enrollmentFields").classList.toggle("hidden", currentMode !== "enroll");
+        if (audio) void audio.close().catch(() => {});
+        processing = false;
+        document.getElementById("studentId").readOnly = false;
+        document.getElementById("fullName").readOnly = false;
+        document.querySelectorAll(".tab-btn").forEach(tab => tab.disabled = false);
+        updateActionButtonLabel();
+      }
+    }
+
+    async function requestManualApproval() {
+      if (!sessionValid) {
+        setStatus("Buổi học đã đóng hoặc QR đã hết hạn. Hãy quét QR mới.", "err");
+        return;
+      }
+      const sid = document.getElementById("studentId").value.trim();
+      const res = await fetch("/api/manual-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          student_id: sid,
+          session_id: sessionId,
+          token: qrToken,
+          reason: "Thử xác minh khuôn mặt 3 lần không thành công",
+        }),
+      }).then((r) => r.json());
+      setStatus(res.message, res.ok ? "ok" : "err");
+      if (res.ok) {
+        guideText.textContent = "Đã gửi chờ giảng viên duyệt";
+        manualBtn.style.display = "none";
+      }
+    }
+
+    runDiagnosticsAndCamera();
+    window.addEventListener("beforeunload", stopCamera);
+    window.addEventListener("pagehide", stopCamera);
+  </script>
+</body>
+</html>

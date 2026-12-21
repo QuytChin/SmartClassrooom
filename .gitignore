@@ -1,0 +1,25 @@
+# Local environments, caches and launch logs
+.venv/
+__pycache__/
+*.py[cod]
+.codex-build/
+.fix-backup/
+.fix-checks/
+.publish-demo-final/
+
+# Student records, biometric images, generated reports and experiments
+outputs/
+experiments/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.bak
+
+# Local secrets and tunnel credentials
+.env
+.env.*
+!.env.example
+.cloudflared/
+*.pem
+*.key

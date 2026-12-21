@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7f4">
+  <link rel="icon" href="data:,">
+  <title>Đăng nhập | SMART ROOM</title>
+  <style>
+    :root{color-scheme:light;--ink:#18342a;--muted:#667a70;--line:#dce8df;--green:#176b49;--green-dark:#10543a;--paper:#fff;--canvas:#f3f7f3}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 15% 15%,#e5f3e9 0,transparent 32%),var(--canvas);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink)}
+    .panel{width:min(100%,440px);padding:clamp(24px,6vw,42px);background:var(--paper);border:1px solid var(--line);border-radius:24px;box-shadow:0 24px 70px rgba(24,52,42,.12)}
+    .brand{display:flex;align-items:center;gap:13px;margin-bottom:32px}.mark{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;background:linear-gradient(145deg,#24865c,#12573e);color:#fff;font-weight:850;letter-spacing:-.05em}.brand-name{font-size:18px;font-weight:800;letter-spacing:.02em}.brand-sub{color:var(--muted);font-size:12px}
+    h1{margin:0;font-size:27px;line-height:1.2;letter-spacing:-.035em} .intro{margin:9px 0 25px;color:var(--muted)}
+    label{display:block;margin:16px 0 6px;font-size:13px;font-weight:700}input{width:100%;min-height:46px;padding:10px 12px;border:1px solid #c9d9ce;border-radius:11px;background:#fff;color:var(--ink);font:inherit}input:focus{outline:3px solid #d9f0e1;border-color:#4d9d70}
+    button{width:100%;min-height:46px;margin-top:22px;border:0;border-radius:11px;background:var(--green);color:#fff;font:inherit;font-weight:750;cursor:pointer}button:hover{background:var(--green-dark)}button:disabled{opacity:.65;cursor:wait}
+    .error{display:none;margin-top:14px;padding:10px 12px;border:1px solid #f2c2bf;border-radius:10px;background:#fff4f3;color:#9c302c;font-size:13px}.foot{margin:22px 0 0;text-align:center;color:var(--muted);font-size:12px}
+    @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <div class="brand"><div class="mark" aria-hidden="true">SR</div><div><div class="brand-name">SMART ROOM</div><div class="brand-sub">Quản lý lớp học</div></div></div>
+    <h1>Chào mừng trở lại</h1>
+    <p class="intro">Đăng nhập để quản lý buổi học và hồ sơ sinh viên.</p>
+    <form id="loginForm">
+      <label for="username">Tài khoản</label>
+      <input id="username" name="username" autocomplete="username" value="teacher" required>
+      <label for="password">Mật khẩu</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button id="submitButton" type="submit">Đăng nhập</button>
+      <div class="error" id="loginError" role="alert"></div>
+    </form>
+    <p class="foot">Tài khoản được cấu hình bởi quản trị viên SMART ROOM.</p>
+  </main>
+  <script>
+    const form = document.getElementById("loginForm");
+    const button = document.getElementById("submitButton");
+    const errorBox = document.getElementById("loginError");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      button.textContent = "Đang xác thực…";
+      errorBox.style.display = "none";
+      try {
+        const response = await fetch("/api/login", {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({username: form.username.value.trim(), password: form.password.value}),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.ok) throw new Error(result.detail || "Không đăng nhập được.");
+        window.location.assign("/dashboard");
+      } catch (error) {
+        errorBox.textContent = error.message || "Không kết nối được máy chủ.";
+        errorBox.style.display = "block";
+      } finally {
+        button.disabled = false;
+        button.textContent = "Đăng nhập";
+      }
+    });
+  </script>
+</body>
+</html>

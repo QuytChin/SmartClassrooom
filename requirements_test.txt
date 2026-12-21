@@ -1,0 +1,6 @@
+# Minimal dependencies for offline unit/API tests; no models, camera or downloads at test time.
+numpy>=1.26,<3
+opencv-contrib-python>=4.10,<6
+fastapi>=0.110,<1
+qrcode[pil]>=7.4,<9
+Pillow>=10.1
