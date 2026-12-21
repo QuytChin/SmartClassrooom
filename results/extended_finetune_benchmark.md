@@ -22,6 +22,8 @@ Thresholds were swept on target validation. Each class uses its own threshold; â
 
 At imgsz 960 the baseline Head reached P/R 84.7/78.5% and Counting Accuracy 77.29% at conf 0.50. It did not improve Head counting over imgsz 640. The candidate at 960 did not exceed baseline at 640 on Head or Person counting, so 960 was not selected.
 
+A finer 0.01 threshold sweep at imgsz 960 found Head P and R both above 80% on this validation subset from conf 0.42 to 0.45. At conf 0.44 they were 80.8/80.8%, while Counting Accuracy was 74.89%. On the independent test at that preselected setting, Head P/R were 81.5/68.4%, MAE 1.01, Counting Accuracy 73.79% and Exact Count Rate 49%. Validation P/R did not transfer to test; do not claim that Head detection meets both 80% targets.
+
 ## Independent test: 100 images
 
 Thresholds were selected from the 59-image validation sweep by maximizing each classâ€™s Counting Accuracy among tested thresholds. Test images were not used for training or threshold selection.
@@ -32,6 +34,7 @@ Thresholds were selected from the 59-image validation sweep by maximizing each c
 | Extended candidate / 0.40 | Head | 74.4% | 65.2% | 56.6% | 1.16 | 67.94% | 37% |
 | Baseline / 0.46 | Person | 57.6% | 41.1% | 26.3% | 1.73 | 62.25% | 19% |
 | Extended candidate / 0.30 | Person | 66.9% | 54.9% | 38.1% | 1.63 | 64.90% | 24% |
+| Baseline / 0.44, imgsz 960 | Head | 81.5% | 68.4% | 62.8% | 1.01 | 73.79% | 49% |
 
 At common conf 0.05, the candidate improves Person P/R/mAP50 from 37.0/52.7/31.8% to 42.6/73.6/48.9%, while Head mAP50 falls from 68.7% to 63.9%. The candidate improves Person detection, modestly improves Person counting at selected thresholds, and regresses Head detection/counting. No class reaches all three 80% target metrics on the independent test.
 

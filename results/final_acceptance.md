@@ -10,11 +10,11 @@ Giữ `models/yolo26n-head-person.pt` làm baseline: YOLO26n P2, class 0 Head, c
 
 | Yêu cầu | Trạng thái | Bằng chứng |
 |---|---|---|
-| Head Precision ≥80% | **MET ALONE AT ONE THRESHOLD** | Baseline holdout conf 0,46: 81,0%; Recall tại ngưỡng đó chỉ 67,2%, nên Head không đạt Precision và Recall đồng thời. |
+| Head Precision ≥80% | **MET ALONE AT ONE THRESHOLD** | Baseline holdout imgsz 960/conf 0,44: 81,5%; Recall tại ngưỡng đó chỉ 68,4%, nên Head không đạt Precision và Recall đồng thời. |
 | Head Recall ≥80% | **NOT MET** | Cao nhất trong các ngưỡng đã thử là 76,8% ở candidate conf 0,05; baseline đạt 76,3%. |
 | Person Precision ≥80% | **NOT MET** | Cao nhất trong các ngưỡng đã thử là 69,7% ở candidate conf 0,46. |
 | Person Recall ≥80% | **NOT MET** | Cao nhất trong các ngưỡng đã thử là 73,6% ở candidate conf 0,05. |
-| Head Counting Accuracy ≥80% | **NOT MET** | Baseline conf 0,46 được chọn trên validation: 70,32% trên holdout. |
+| Head Counting Accuracy ≥80% | **NOT MET** | Baseline imgsz 960/conf 0,44: 73,79% trên holdout; conf 0,46/imgsz 640: 70,32%. |
 | Person Counting Accuracy ≥80% | **NOT MET** | Candidate conf 0,30 được chọn trên validation: 64,90% trên holdout; baseline conf 0,46 đạt 62,25%. |
 | Đếm Head/Person độc lập | **PASS (code-level)** | Tracker/filter riêng trong demo và SMART ROOM; unit/contract tests pass. |
 | CPU/RAM measurement | **PASS (still-image benchmark only)** | Intel i7-13620H: PyTorch 26,6 images/s, peak RSS 676 MB; OpenVINO 49,1 images/s, peak RSS 955 MB sau warm-up. |

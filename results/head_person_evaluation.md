@@ -36,3 +36,5 @@ Candidate mới được chọn theo general validation; threshold counting đư
 | Candidate / 0,30 | Person | 66,9% | 54,9% | 38,1% | 22,3% |
 
 Candidate cải thiện Person nhưng giảm Head. Head Precision của baseline vượt 80% riêng lẻ ở ngưỡng 0,46, trong khi Recall chỉ 67,2%; không class nào đạt đồng thời Precision và Recall 80% trên holdout. Xem [extended fine-tune benchmark](extended_finetune_benchmark.md).
+
+Với baseline ở imgsz 960/conf 0,44 (ngưỡng được chọn từ validation vì P/R cùng vượt 80%), independent test đạt Head P/R 81,5/68,4%, mAP50 62,8%. Vì Recall giảm dưới 80% ngoài validation, không kết luận Head P/R cùng đạt mục tiêu.
