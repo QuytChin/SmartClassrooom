@@ -24,3 +24,18 @@ Các ảnh test không trùng train hoặc validation theo ImageID. Target valid
 ## Hạn chế
 
 Nhãn Head/Person lấy từ Open Images có thể không khớp với định nghĩa vận hành “một đầu nhìn thấy” và “một người đang ngồi trong lớp”. Nhãn crowd/group bị loại nên các cảnh tập trung đông, che khuất nặng còn ít. Bộ 4–5 người nhỏ, cân bằng theo số Person và ảnh tĩnh; kết quả không thể khái quát sang lớp 50 người hoặc video realtime.
+
+## Kích thước box và lệch phân phối
+
+Tính trên box YOLO chuẩn hóa (`box_area = width × height`, chia cho diện tích ảnh):
+
+| Split | Class | Boxes | Median box area | Boxes dưới 1% ảnh |
+|---|---|---:|---:|---:|
+| Train v3 | Head | 4.745 | 1,03% | 49,0% |
+| Target validation | Head | 219 | 0,58% | 65,8% |
+| Independent test | Head | 405 | 0,49% | 69,1% |
+| Train v3 | Person | 4.982 | 7,43% | 13,6% |
+| Target validation | Person | 255 | 3,23% | 23,9% |
+| Independent test | Person | 450 | 3,00% | 25,3% |
+
+Holdout có tỷ lệ box nhỏ cao hơn train, đặc biệt ở class Head. Đây là một lệch phân phối đo được và có thể góp phần vào Recall thấp, nhưng số liệu hiện tại không chứng minh quan hệ nhân quả. Cấu hình inference 1280 px chưa khắc phục được chênh lệch trên holdout. Cần đánh giá fine-tune/crop augmentation trên validation, sau đó giữ nguyên test để so sánh.
