@@ -2,197 +2,78 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>SMART ROOM — Check-in Khuôn Mặt</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body {
-      background: #ffffff;
-      color: #111827;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 16px 16px 32px;
-    }
-    .diag-bar {
-      width: 100%;
-      max-width: 360px;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 6px;
-      margin-bottom: 12px;
-    }
-    .pill {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 4px 9px;
-      border-radius: 999px;
-      background: #f3f4f6;
-      color: #4b5563;
-    }
-    .pill.ok { background: #d1fae5; color: #065f46; }
-    .pill.err { background: #fee2e2; color: #991b1b; }
-    .pill.warn { background: #fef3c7; color: #92400e; }
-    .tabs {
-      display: flex;
-      gap: 6px;
-      background: #f3f4f6;
-      padding: 4px;
-      border-radius: 999px;
-      margin-bottom: 14px;
-    }
-    .tab-btn {
-      border: none;
-      background: transparent;
-      padding: 8px 16px;
-      border-radius: 999px;
-      font-size: 14px;
-      font-weight: 600;
-      color: #6b7280;
-      cursor: pointer;
-    }
-    .tab-btn.active {
-      background: #ffffff;
-      color: #111827;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.12);
-    }
-    .form-box {
-      width: 100%;
-      max-width: 340px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      margin-bottom: 14px;
-    }
-    .input {
-      width: 100%;
-      padding: 11px 14px;
-      border: 1.5px solid #d1d5db;
-      border-radius: 12px;
-      font-size: 15px;
-      outline: none;
-    }
-    .input:focus { border-color: #2563eb; }
-    .circle-stage {
-      position: relative;
-      width: 270px;
-      height: 270px;
-      margin: 8px auto 18px;
-    }
-    .ring-svg {
-      position: absolute;
-      inset: -6px;
-      width: 282px;
-      height: 282px;
-      transform: rotate(-90deg);
-      pointer-events: none;
-    }
-    .ring-bg { fill: none; stroke: #e5e7eb; stroke-width: 5; }
-    .ring-prog {
-      fill: none;
-      stroke: #10b981;
-      stroke-width: 5;
-      stroke-linecap: round;
-      stroke-dasharray: 848;
-      stroke-dashoffset: 848;
-      transition: stroke-dashoffset .18s ease, stroke .2s ease;
-    }
-    .circle-cam {
-      position: relative;
-      width: 270px;
-      height: 270px;
-      border-radius: 50%;
-      overflow: hidden;
-      background: #52525b;
-    }
-    video {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      transform: scaleX(-1);
-    }
-    .silhouette {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-    .guide-text {
-      max-width: 320px;
-      text-align: center;
-      font-size: 19px;
-      font-weight: 600;
-      line-height: 1.4;
-      color: #111827;
-      min-height: 54px;
-      margin-bottom: 10px;
-    }
-    .sub-status {
-      max-width: 340px;
-      text-align: center;
-      font-size: 13px;
-      color: #4b5563;
-      min-height: 20px;
-      margin-bottom: 6px;
-    }
-    .sub-status.ok { color: #059669; font-weight: 600; }
-    .sub-status.err { color: #dc2626; font-weight: 600; }
-    .diag-detail {
-      max-width: 340px;
-      text-align: center;
-      font-size: 11px;
-      color: #6b7280;
-      min-height: 16px;
-      margin-bottom: 14px;
-    }
-    .btn-primary {
-      width: 100%;
-      max-width: 320px;
-      padding: 13px 18px;
-      border: none;
-      border-radius: 14px;
-      background: #111827;
-      color: #ffffff;
-      font-size: 16px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-primary:disabled { background: #9ca3af; cursor: not-allowed; }
-    .btn-secondary {
-      width: 100%;
-      max-width: 320px;
-      margin-top: 10px;
-      padding: 11px 16px;
-      border: 1.5px solid #d1d5db;
-      border-radius: 14px;
-      background: #ffffff;
-      color: #374151;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      display: none;
-    }
-    .hidden { display: none !important; }
+    :root { color-scheme:light; --ink:#172b4d; --muted:#64748b; --line:#e2e8f0; --blue:#2563eb; --green:#047857; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; min-height:100dvh; display:flex; justify-content:center; background:radial-gradient(circle at 50% -10%,#eaf2ff 0,#f3f6fb 42%,#f8fafc 100%); color:var(--ink); font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    button,input { font:inherit; }
+    button:focus-visible,input:focus-visible { outline:3px solid #93c5fd; outline-offset:2px; }
+    .mobile-shell { width:100%; max-width:520px; padding:16px 16px max(24px,env(safe-area-inset-bottom)); }
+    .mobile-brand { display:flex; align-items:center; gap:11px; margin:4px 4px 14px; }
+    .brand-mark { display:grid; place-items:center; width:42px; height:42px; border-radius:13px; background:linear-gradient(145deg,#2563eb,#0f766e); color:#fff; font-weight:850; letter-spacing:-.06em; }
+    .brand-name { color:var(--ink); font-size:15px; font-weight:800; letter-spacing:.02em; }
+    .brand-caption { margin-top:1px; color:var(--muted); font-size:12px; }
+    .diag-bar { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 12px; padding:10px 11px; border:1px solid var(--line); border-radius:14px; background:rgba(255,255,255,.82); }
+    .pill { padding:5px 9px; border-radius:999px; background:#f1f5f9; color:#475569; font-size:11px; font-weight:700; }
+    .pill.ok { background:#e8f7f0; color:#047857; }.pill.err { background:#fff1f2; color:#b91c1c; }.pill.warn { background:#fff7e6; color:#a16207; }
+    .kiosk-card { padding:20px; background:#fff; border:1px solid var(--line); border-radius:22px; box-shadow:0 18px 46px rgba(23,43,77,.08); }
+    .intro { margin:0 2px 16px; }
+    .intro h1 { margin:0; color:var(--ink); font-size:22px; line-height:1.2; letter-spacing:-.035em; }
+    .intro p { margin:6px 0 0; color:var(--muted); font-size:13px; }
+    .tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; margin:0 0 16px; border:1px solid #e8edf4; border-radius:13px; background:#f3f6fa; }
+    .tab-btn { min-height:42px; padding:8px 10px; border:0; border-radius:10px; background:transparent; color:#64748b; font-size:13px; font-weight:700; cursor:pointer; }
+    .tab-btn.active { background:#fff; color:var(--ink); box-shadow:0 2px 6px rgba(23,43,77,.1); }
+    .form-box { display:flex; flex-direction:column; gap:9px; margin:0 0 16px; }
+    .input { width:100%; min-height:46px; padding:11px 13px; border:1px solid #cbd5e1; border-radius:11px; background:#fff; color:var(--ink); font-size:15px; }
+    .input:focus { border-color:var(--blue); outline:3px solid #dbeafe; }
+    .circle-stage { position:relative; width:min(270px,68vw); height:min(270px,68vw); margin:7px auto 18px; }
+    .ring-svg { position:absolute; inset:-6px; width:calc(100% + 12px); height:calc(100% + 12px); transform:rotate(-90deg); pointer-events:none; }
+    .ring-bg { fill:none; stroke:#e2e8f0; stroke-width:5; }
+    .ring-prog { fill:none; stroke:#0f9f78; stroke-width:5; stroke-linecap:round; stroke-dasharray:848; stroke-dashoffset:848; transition:stroke-dashoffset .18s ease,stroke .2s ease; }
+    .circle-cam { position:relative; width:100%; height:100%; overflow:hidden; border:1px solid #dbe3ed; border-radius:50%; background:#334155; box-shadow:inset 0 0 0 5px rgba(255,255,255,.72); }
+    video { width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+    .silhouette { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    .guide-text { min-height:46px; margin-bottom:8px; color:var(--ink); text-align:center; font-size:17px; line-height:1.4; font-weight:750; }
+    .sub-status { min-height:22px; margin-bottom:5px; color:var(--muted); text-align:center; font-size:13px; }
+    .sub-status.ok { color:var(--green); font-weight:700; }.sub-status.err { color:#b91c1c; font-weight:700; }
+    .diag-detail { min-height:16px; margin-bottom:12px; color:#64748b; text-align:center; font-size:11px; }
+    .btn-primary,.btn-secondary { display:block; width:100%; min-height:48px; padding:12px 16px; border-radius:12px; font-size:15px; font-weight:750; cursor:pointer; }
+    .btn-primary { border:0; background:var(--blue); color:#fff; box-shadow:0 5px 12px rgba(37,99,235,.18); }
+    .btn-primary:disabled { background:#cbd5e1; color:#64748b; box-shadow:none; cursor:not-allowed; }
+    .btn-secondary { display:none; margin-top:9px; border:1px solid #cbd5e1; background:#fff; color:#334155; }
+    .privacy-note { margin:14px 4px 0; color:#64748b; text-align:center; font-size:11px; }
+    .hidden { display:none !important; }
+    @media (max-width:400px) { .mobile-shell { padding:10px 10px max(18px,env(safe-area-inset-bottom)); }.kiosk-card { padding:16px; border-radius:18px; }.intro h1 { font-size:20px; }.tab-btn { font-size:12px; } }
+    @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; } }
   </style>
 </head>
 <body>
-  <!-- Thanh chẩn đoán kết nối / HTTPS / Camera -->
-  <div class="diag-bar">
+  <main class="mobile-shell">
+  <header class="mobile-brand">
+    <div class="brand-mark" aria-hidden="true">SR</div>
+    <div><div class="brand-name">SMART ROOM</div><div class="brand-caption">Điểm danh lớp học</div></div>
+  </header>
+  <!-- Trạng thái kết nối và camera -->
+  <div class="diag-bar" role="status" aria-live="polite">
     <span class="pill" id="pillNet">Server: ...</span>
     <span class="pill" id="pillHttps">HTTPS: ...</span>
     <span class="pill" id="pillCam">Camera: đang mở...</span>
   </div>
-  <div class="tabs">
-    <button class="tab-btn active" id="tabCheckin" onclick="switchMode('checkin')">Check-in Điểm danh</button>
-    <button class="tab-btn" id="tabEnroll" onclick="switchMode('enroll')">Đăng ký khuôn mặt</button>
+  <section class="kiosk-card" aria-labelledby="pageTitle">
+  <div class="intro">
+    <h1 id="pageTitle">Xác thực điểm danh</h1>
+    <p id="pageCaption">Đặt khuôn mặt vào khung hình và làm theo hướng dẫn.</p>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Tác vụ sinh viên">
+    <button type="button" class="tab-btn active" role="tab" aria-selected="true" id="tabCheckin" onclick="switchMode('checkin')">Check-in Điểm danh</button>
+    <button type="button" class="tab-btn" role="tab" aria-selected="false" id="tabEnroll" onclick="switchMode('enroll')">Đăng ký khuôn mặt</button>
   </div>
 
   <div class="form-box hidden" id="enrollmentFields">
-    <input class="input" id="studentId" placeholder="Nhập Mã số sinh viên (VD: 24110165)" autocomplete="off" />
-    <input class="input hidden" id="fullName" placeholder="Nhập Họ và tên sinh viên" autocomplete="off" />
+    <input class="input" id="studentId" placeholder="Nhập Mã số sinh viên" aria-label="Mã số sinh viên" autocomplete="off" />
+    <input class="input hidden" id="fullName" placeholder="Nhập Họ và tên sinh viên" aria-label="Họ và tên sinh viên" autocomplete="name" />
   </div>
 
   <div class="circle-stage">
@@ -220,8 +101,11 @@
 
   <button class="btn-primary" id="actionBtn" onclick="startProcess()" disabled>Đang chờ camera sẵn sàng...</button>
   <button class="btn-secondary" id="manualBtn" onclick="requestManualApproval()">Gửi yêu cầu giảng viên xác nhận thủ công</button>
+  <p class="privacy-note">Chỉ tiếp tục khi bạn đồng ý dùng khuôn mặt để xác minh điểm danh.</p>
 
   <canvas id="canvas" width="480" height="480" class="hidden"></canvas>
+  </section>
+  </main>
 
   <script>
     const params = new URLSearchParams(window.location.search || window.location.hash.slice(1));
@@ -330,13 +214,18 @@
       if (!qrToken || !Number.isInteger(sessionId) || sessionId < 1) return;
       currentMode = mode;
       document.getElementById("tabCheckin").classList.toggle("active", mode === "checkin");
+      document.getElementById("tabCheckin").setAttribute("aria-selected", String(mode === "checkin"));
       document.getElementById("tabEnroll").classList.toggle("active", mode === "enroll");
+      document.getElementById("tabEnroll").setAttribute("aria-selected", String(mode === "enroll"));
+      document.getElementById("pageTitle").textContent = mode === "enroll" ? "Đăng ký khuôn mặt" : "Xác thực điểm danh";
+      document.getElementById("pageCaption").textContent = mode === "enroll"
+        ? "Nhập thông tin sinh viên, sau đó làm lần lượt các tư thế."
+        : "Đặt khuôn mặt vào khung hình và làm theo hướng dẫn.";
       document.getElementById("enrollmentFields").classList.toggle("hidden", mode !== "enroll");
       document.getElementById("studentId").classList.toggle("hidden", mode !== "enroll");
       document.getElementById("fullName").classList.toggle("hidden", mode !== "enroll");
       manualBtn.style.display = "none";
       guideText.textContent = "Vui lòng giữ khuôn mặt hướng thẳng vào camera";
-      manualBtn.style.display = "none";
       setStatus("");
       setRing(0);
       updateActionButtonLabel();

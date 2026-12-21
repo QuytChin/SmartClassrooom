@@ -193,29 +193,45 @@ def draw_buttons(
     buttons: List[Tuple[str, str]],
     button_rects: Dict[str, Tuple[int, int, int, int]],
 ) -> None:
-    """Vẽ thanh nút bấm phía dưới góc phải, tự căn theo kích thước ảnh."""
+    """Vẽ thanh thao tác rõ ràng ở mép dưới và giữ vùng click khớp với nút."""
     h, w = frame.shape[:2]
-    btn_h = 38
-    gap = 10
-    right = w - 14
-    y2 = h - 14
-    y1 = max(4, y2 - btn_h)
-
+    scale = max(0.75, min(1.15, min(w / 1280.0, h / 720.0)))
+    btn_h = max(38, int(46 * scale))
+    gap = max(5, int(8 * scale))
+    font_scale = 0.52 * scale
+    pad_x = max(12, int(20 * scale))
+    widths = [max(int(105 * scale), cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0] + pad_x * 2)
+              for _, label in buttons]
     button_rects.clear()
-    for action_name, label in reversed(buttons):
-        tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.52, 1)[0][0]
-        btn_w = max(112, tw + 24)
-        x2 = right
-        x1 = x2 - btn_w
-        if x1 < 10:
-            break
-        cv2.rectangle(frame, (x1, y1), (x2, y2), (22, 32, 48), -1)
-        cv2.rectangle(frame, (x1, y1), (x2, y2), (90, 220, 255), 1)
-        tx = x1 + (btn_w - tw) // 2
-        ty = y1 + (btn_h + 12) // 2
-        draw_text(frame, label, (tx, ty), (240, 248, 255), 0.52, 1)
-        button_rects[action_name] = (x1, y1, x2, y2)
-        right = x1 - gap
+    rows = [list(range(len(buttons)))]
+    if sum(widths) + gap * max(0, len(buttons) - 1) > w - 24:
+        split = (len(buttons) + 1) // 2
+        rows = [list(range(split)), list(range(split, len(buttons)))]
+
+    bottom = h - max(10, int(14 * scale))
+    overlay = frame.copy()
+    toolbar_top = max(0, bottom - len(rows) * (btn_h + gap) - 7)
+    cv2.rectangle(overlay, (8, toolbar_top), (w - 8, h - 7), (18, 26, 38), -1)
+    cv2.addWeighted(overlay, 0.68, frame, 0.32, 0, frame)
+
+    for row_number, indexes in enumerate(rows):
+        row_width = sum(widths[i] for i in indexes) + gap * max(0, len(indexes) - 1)
+        right = min(w - 16, (w + row_width) // 2)
+        y2 = bottom - (len(rows) - 1 - row_number) * (btn_h + gap)
+        y1 = max(4, y2 - btn_h)
+        for i in reversed(indexes):
+            action_name, label = buttons[i]
+            btn_w = widths[i]
+            x2 = right
+            x1 = max(8, x2 - btn_w)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (31, 45, 66), -1)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (90, 190, 235), 1)
+            tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0]
+            tx = x1 + max(5, (btn_w - tw) // 2)
+            ty = y1 + (btn_h + int(12 * scale)) // 2
+            draw_text(frame, label, (tx, ty), (245, 249, 255), font_scale, 1)
+            button_rects[action_name] = (x1, y1, x2, y2)
+            right = x1 - gap
 
 
 def _model_display_name(model_path: Path) -> str:
@@ -403,25 +419,33 @@ def scan_static_image(
         draw_text(canvas, id_label, (x1, max(22, y1 - 24)), color, 0.52, 1)
         draw_text(canvas, pose_label, (x1, max(40, y1 - 6)), color, 0.46, 1)
 
-    # Panel tổng kết góc trên trái
+    # Panel tổng kết gọn, giữ toàn bộ số liệu trong vùng nền
+    panel_right = min(canvas.shape[1] - 12, 600)
     overlay = canvas.copy()
-    cv2.rectangle(overlay, (12, 12), (470, 148), (18, 26, 38), -1)
+    cv2.rectangle(overlay, (12, 12), (panel_right, 166), (18, 26, 38), -1)
     cv2.addWeighted(overlay, 0.80, canvas, 0.20, 0, canvas)
-    cv2.rectangle(canvas, (12, 12), (470, 148), (90, 220, 255), 1)
-    draw_text(canvas, "SMART ROOM | QUET ANH LOP HOC", (24, 38), (90, 220, 255), 0.58, 2)
-    draw_text(canvas, f"Tong khuon mat: {len(detections)} | Nhan dien duoc: {recognized_count}", (24, 68), scale=0.55)
+    cv2.rectangle(canvas, (12, 12), (panel_right, 166), (90, 190, 235), 1)
+    draw_text(canvas, "SMART ROOM | PHAN TICH ANH LOP", (24, 39), (90, 220, 255), 0.58, 2)
+    draw_text(canvas, f"Khuon mat: {len(detections)} | Da nhan dien: {recognized_count}", (24, 69), scale=0.55)
     draw_text(
         canvas,
-        f"Huong gan camera: {summary['facing']} | Lech huong dau: {summary['distracted']} | Chua ro: {summary['unknown']}",
-        (24, 96),
+        f"Huong bang: {summary['facing']} | Lech huong: {summary['distracted']} | Chua ro: {summary['unknown']}",
+        (24, 97),
         (140, 240, 180),
-        0.52,
+        0.49,
     )
-    draw_text(canvas, "Bam nut CAMERA de quay lai che do truc tiep", (24, 126), (190, 210, 230), 0.47)
+    draw_text(canvas, f"HEAD: {len(detections)} | PERSON BOXES: {len(yolo_people)}", (24, 126), (235, 245, 255), 0.52, 1)
+    draw_text(canvas, "Bam CAMERA de quay lai truc tiep", (24, 151), (190, 210, 230), 0.43)
     for x1, y1, x2, y2, score in yolo_people:
-        cv2.rectangle(canvas, (x1, y1), (x2, y2), (30, 185, 255), 1)
-        draw_text(canvas, f"PERSON {score:.0%}", (x1, min(canvas.shape[0] - 8, y2 + 18)), (30, 185, 255), 0.42, 1)
-    draw_text(canvas, f"HEAD: {len(detections)} | PERSON: {len(yolo_people)}", (24, 148), (235, 245, 255), 0.54, 1)
+        box_color = (35, 155, 235)
+        cv2.rectangle(canvas, (x1, y1), (x2, y2), box_color, 1)
+        label = f"PERSON BOX {score:.0%}"
+        label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)[0]
+        label_y = y1 - 4 if y1 > 30 else min(canvas.shape[0] - 8, y1 + label_size[1] + 10)
+        label_top = max(0, label_y - label_size[1] - 8)
+        label_right = min(canvas.shape[1] - 1, x1 + label_size[0] + 12)
+        cv2.rectangle(canvas, (x1, label_top), (label_right, label_y + 3), (18, 26, 38), -1)
+        draw_text(canvas, label, (x1 + 6, label_y - 3), (180, 215, 250), 0.42, 1)
     return canvas, len(detections), recognized_count, len(yolo_people)
 
 
@@ -924,66 +948,58 @@ def main() -> None:
                         },
                     )
 
-                # 7. Vẽ HUD tổng hợp góc trên trái (gọn, chỉ giữ thông số cốt lõi)
+                # 7. HUD lớp học: thông tin chính tách dòng, không đè lên vùng nút
                 elapsed = now - started_clock
+                panel_right = min(w - 12, 650)
                 overlay = frame.copy()
-                cv2.rectangle(overlay, (12, 12), (550, 158), (18, 26, 38), -1)
-                cv2.addWeighted(overlay, 0.78, frame, 0.22, 0, frame)
-                cv2.rectangle(frame, (12, 12), (550, 158), (90, 220, 255), 1)
+                cv2.rectangle(overlay, (12, 12), (panel_right, 154), (18, 26, 38), -1)
+                cv2.addWeighted(overlay, 0.82, frame, 0.18, 0, frame)
+                cv2.rectangle(frame, (12, 12), (panel_right, 154), (90, 190, 235), 1)
                 draw_text(
                     frame,
-                    f"SMART ROOM | LOP: {session_class_name} | FPS: {fps_smooth:.1f}",
+                    f"SMART ROOM | LOP: {session_class_name} | {fps_smooth:.1f} FPS",
                     (24, 38),
                     (90, 220, 255),
-                    0.56,
-                    2,
+                    0.58, 2,
                 )
                 draw_text(
                     frame,
-                    f"Dau: {head_count} | Nguoi: {person_count} | Diem danh: {len(checked_in_students)}/{len(gallery)} SV",
-                    (24, 68),
+                    f"HEAD: {head_count} | PERSON: {person_count} | CHECK-IN: {len(checked_in_students)}/{len(gallery)}",
+                    (24, 70),
                     (120, 240, 170),
-                    0.58,
-                    2,
+                    0.55, 2,
                 )
                 draw_text(
                     frame,
-                    f"Huong gan camera: {att_summary['facing']} | Lech huong: {att_summary['distracted']} | Chua ro: {att_summary['unknown']}",
-                    (24, 96),
+                    f"HUONG BANG: {att_summary['facing']} | LECH: {att_summary['distracted']} | CHUA RO: {att_summary['unknown']}",
+                    (24, 101),
                     (240, 220, 130),
-                    0.52,
+                    0.47,
                 )
                 draw_text(
                     frame,
-                    f"Thoi gian: {int(elapsed // 60):02d}:{int(elapsed % 60):02d}",
-                    (24, 122),
-                    scale=0.50,
-                )
-                draw_text(
-                    frame,
-                    "E: Dang ky | D: Debug XLAS | S: Chup | I: Nap anh | R: Xuat CSV | Q: Thoat",
-                    (24, 146),
-                    (180, 205, 225),
-                    0.43,
+                    f"PHIEN: {int(elapsed // 60):02d}:{int(elapsed % 60):02d} | Q THOAT | C DOI CAM | E DANG KY | I NAP ANH",
+                    (24, 132),
+                    (190, 210, 230), 0.42,
                 )
                 if sync_error:
-                    draw_text(frame, "MAT DONG BO SERVER - DU LIEU CO THE CU", (24, 177), (0, 100, 255), 0.5)
+                    draw_text(frame, "SERVER MAT DONG BO - SO LIEU CO THE CU", (24, 177), (0, 100, 255), 0.48, 1)
 
                 # Bảng danh sách điểm danh nhanh ở góc trên phải
-                panel_x1 = max(580, w - 330)
+                panel_x1 = max(panel_right + 18, w - 330)
                 if w >= 920:
                     ov2 = frame.copy()
-                    row_count = min(8, max(1, len(checked_in_students)))
-                    panel_y2 = 48 + row_count * 24 + 12
+                    row_count = min(6, max(1, len(checked_in_students)))
+                    panel_y2 = 48 + row_count * 22 + 12
                     cv2.rectangle(ov2, (panel_x1, 12), (w - 12, panel_y2), (18, 26, 38), -1)
-                    cv2.addWeighted(ov2, 0.78, frame, 0.22, 0, frame)
-                    cv2.rectangle(frame, (panel_x1, 12), (w - 12, panel_y2), (90, 220, 255), 1)
-                    draw_text(frame, "DANH SACH DIEM DANH", (panel_x1 + 10, 36), (90, 220, 255), 0.52, 1)
+                    cv2.addWeighted(ov2, 0.82, frame, 0.18, 0, frame)
+                    cv2.rectangle(frame, (panel_x1, 12), (w - 12, panel_y2), (90, 190, 235), 1)
+                    draw_text(frame, "DIEM DANH HOM NAY", (panel_x1 + 10, 36), (90, 220, 255), 0.50, 1)
                     if not checked_in_students:
-                        draw_text(frame, "(Chua co SV diem danh)", (panel_x1 + 10, 62), (170, 185, 200), 0.46)
+                        draw_text(frame, "Chua co check-in", (panel_x1 + 10, 62), (170, 185, 200), 0.46)
                     else:
-                        for i, (sid, info) in enumerate(list(checked_in_students.items())[:8]):
-                            y_row = 62 + i * 24
+                        for i, (sid, info) in enumerate(list(checked_in_students.items())[:6]):
+                            y_row = 62 + i * 22
                             draw_text(
                                 frame,
                                 f"{sid} {info['full_name'][:14]} {info['time']}",
@@ -1019,18 +1035,18 @@ def main() -> None:
             display_shape["height"] = frame.shape[0]
             if mode == "camera":
                 btns = [
-                    ("switch_camera", "DOI CAM (C)"),
-                    ("enroll", "DANG KY SV"),
-                    ("debug", "DEBUG XLAS"),
-                    ("capture_scan", "CHUP & QUET"),
-                    ("open_image", "NAP ANH"),
+                    ("switch_camera", "DOI CAMERA"),
+                    ("enroll", "DANG KY"),
+                    ("debug", "DEBUG"),
+                    ("capture_scan", "CHUP QUET"),
+                    ("open_image", "CHON ANH"),
                     ("export_csv", "XUAT CSV"),
                 ]
             else:
                 btns = [
-                    ("switch_camera", "DOI CAM (C)"),
-                    ("camera", "CAMERA"),
-                    ("open_image", "NAP ANH"),
+                    ("switch_camera", "DOI CAMERA"),
+                    ("camera", "TRUC TIEP"),
+                    ("open_image", "CHON ANH"),
                     ("export_csv", "XUAT CSV"),
                 ]
             draw_buttons(frame, btns, button_rects)
