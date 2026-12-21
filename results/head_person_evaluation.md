@@ -23,3 +23,16 @@ Validation chọn conf 0,40 cho baseline và 0,30 cho candidate (ngưỡng chung
 | Candidate / 0,30 | Person | 66,9% | 48,9% | 34,1% | 19,6% |
 
 Không model/class nào đạt đồng thời Precision và Recall 80% trên test. Head đạt gần 80% P trên target validation ở ngưỡng cao nhưng test Recall thấp hơn; không dùng validation làm tuyên bố kết quả cuối. Không có video lớp được gán nhãn nên webcam lớp học **NOT VERIFIED**. Person không đạt 80%; không tuyên bố ngược lại.
+
+## Candidate fine-tune bổ sung (8 epoch)
+
+Candidate mới được chọn theo general validation; threshold counting được chọn trên target validation 59 ảnh. Independent test:
+
+| Model / threshold | Class | Precision | Recall | mAP50 | mAP50–95 |
+|---|---|---:|---:|---:|---:|
+| Baseline / 0,46 | Head | 81,0% | 67,2% | 62,3% | 35,7% |
+| Candidate / 0,40 | Head | 74,4% | 65,2% | 56,6% | 35,0% |
+| Baseline / 0,46 | Person | 57,6% | 41,1% | 26,3% | 13,1% |
+| Candidate / 0,30 | Person | 66,9% | 54,9% | 38,1% | 22,3% |
+
+Candidate cải thiện Person nhưng giảm Head. Head Precision của baseline vượt 80% riêng lẻ ở ngưỡng 0,46, trong khi Recall chỉ 67,2%; không class nào đạt đồng thời Precision và Recall 80% trên holdout. Xem [extended fine-tune benchmark](extended_finetune_benchmark.md).

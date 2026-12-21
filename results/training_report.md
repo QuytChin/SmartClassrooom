@@ -24,3 +24,9 @@ Checkpoint `best.pt` per-class validation: Head P/R/mAP50/mAP50–95 = 71,7/68,7
 Ở cùng conf 0,05 trên 100 ảnh test, candidate có Head P/R/mAP50 49,8/75,8/64,2%, Count MAE 2,24 và Counting Accuracy 50,8%; Person 39,9/70,2/46,3%, MAE 3,67 và Counting Accuracy 43,4%. Baseline tương ứng Head 54,9/76,3/68,7%, MAE 2,16, Accuracy 54,3%; Person 37,0/52,7/31,8%, MAE 2,47, Accuracy 54,4%.
 
 Fine-tune cải thiện Person mAP50/Recall nhưng làm giảm Head P/mAP50 và count accuracy của cả hai lớp. **Không đổi default**. Xem [head/person evaluation](head_person_evaluation.md) và [counting evaluation](counting_evaluation.md).
+
+## Fine-tune bổ sung 8 epoch
+
+Candidate được fine-tune thêm 8 epoch từ checkpoint stage 1 (không resume optimizer state), cùng dataset v3, CPU, imgsz 640, batch 4, seed 2026. Logged training time là 3.885 giây. General validation per-class Head P/R/mAP50/mAP50–95 = 74,4/69,6/69,3/41,9%, Person = 51,8/57,7/43,7/25,0%.
+
+Trên independent test ở ngưỡng 0,05, Person P/R/mAP50 tăng lên 42,6/73,6/48,9%, trong khi Head mAP50 giảm còn 63,9%. Ở ngưỡng chọn trên validation riêng cho từng class, Person detection/counted accuracy tăng nhẹ nhưng Head detection/counting suy giảm. Không thay model mặc định. Bảng đầy đủ tại [extended fine-tune benchmark](extended_finetune_benchmark.md).

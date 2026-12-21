@@ -1,6 +1,6 @@
 # Nguồn model và license
 
-Kiểm tra ngày 2026-12-21.
+Kiểm tra ngày 2026-12-22.
 
 | Artifact | Nguồn/ghi nhận | License/ghi chú |
 |---|---|---|
@@ -9,6 +9,7 @@ Kiểm tra ngày 2026-12-21.
 | `models/v8s-head.pt` | Cùng model card; file `v8s-head.pt` | Cùng class mapping/license; được giữ làm model so sánh trong benchmark. |
 | `models/yolo26s.pt` | [Ultralytics assets v8.4.0](https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s.pt) | SHA-256 `646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b`. COCO-pretrained, 80 classes; **chưa phải head detector**. Thử nghiệm fine-tune dừng ở epoch 1, batch 117/3695; không có checkpoint. Không dùng làm default. Ultralytics nêu AGPL-3.0/Enterprise cho model và model được train. |
 | `.codex-build/training_runs/yolo26n_head_person_highdensity_clean_v1/weights/best.pt` | Local fine-tune khởi tạo từ checkpoint fine-tuned cũ | Ba epoch trên Open Images v3 density-filtered; không commit. Person test mAP50 tăng nhưng Head và counting regress; không dùng làm default. Cùng điều kiện model/license của nguồn khởi tạo. |
+| `.codex-build/training_runs/yolo26n_head_person_highdensity_stage2/weights/best.pt` | Local extended fine-tune khởi tạo từ stage 1 candidate | Tám epoch trên cùng Open Images v3; SHA-256 `a21993aa774f22ee2e36adbce505ad5ef99089228ab402049c7af96f4a7f933e`; không commit. Person detection test cải thiện, Head detection/counting giảm; không dùng làm default. Xem [extended benchmark](../results/extended_finetune_benchmark.md). |
 | `.codex-build/exports/yolo26n-head-person_openvino_model/` | Ultralytics export từ baseline `models/yolo26n-head-person.pt` | OpenVINO FP32 IR (`.xml`/`.bin`), class mapping giữ nguyên; chỉ runtime backend. Local ignored, không commit. SMART ROOM có thể nạp bằng biến `SMART_ROOM_HEAD_MODEL`; default vẫn `.pt`. |
 | Open Images V6 Head/Person subsets | [Official download and annotation page](https://storage.googleapis.com/openimages/web/download_v6.html) | Images lọc theo metadata CC BY 2.0; boxes CC BY 4.0. Train/validation/test attribution manifests giữ local dưới `.codex-build/`; không commit ảnh/annotations lớn. QC và checksums xem [dataset report](../results/dataset_quality_report.md). |
 | Ultralytics Python | [Ultralytics License](https://www.ultralytics.com/license) | AGPL-3.0 hoặc Enterprise. Coursework/open-source có thể phù hợp AGPL khi tuân thủ đầy đủ; không coi đây là tư vấn pháp lý. |

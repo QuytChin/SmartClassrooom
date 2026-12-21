@@ -140,6 +140,7 @@ Dashboard camera lớp hiển thị Head Count, Person Count, ngưỡng confiden
 - [Nghiên cứu model](results/model_research.md)
 - [Chất lượng dữ liệu](results/dataset_quality_report.md)
 - [Training](results/training_report.md)
+- [Fine-tune mở rộng và A/B holdout mới](results/extended_finetune_benchmark.md)
 - [Head/Person metrics](results/head_person_evaluation.md)
 - [Counting metrics](results/counting_evaluation.md)
 - [Tracking evaluation](results/tracking_evaluation.md)
@@ -149,4 +150,4 @@ Dashboard camera lớp hiển thị Head Count, Person Count, ngưỡng confiden
 - [Camo/iPhone](results/iphone_camo_benchmark.md)
 - [Final acceptance](results/final_acceptance.md)
 
-Trên holdout public test hiện chưa đạt 80% cho cả Head và Person. Webcam 4–5 người, video lớp thật và Camo chưa được xác nhận. Xem [phase 2 benchmark](results/phase2_benchmark.md) để biết cấu hình, protocol và so sánh threshold.
+Trên holdout public test, baseline Head Precision vượt 80% riêng lẻ ở conf 0.46; Recall tại đó là 67.2%. Chưa class nào đạt đồng thời Precision, Recall và Counting Accuracy 80%. Webcam 4–5 người, video lớp thật và Camo chưa được xác nhận. Xem [phase 2 benchmark](results/phase2_benchmark.md) và [fine-tune mở rộng](results/extended_finetune_benchmark.md) để biết cấu hình, protocol và so sánh threshold.

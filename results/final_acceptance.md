@@ -1,21 +1,21 @@
 # Final acceptance — YOLO26n Head + Person pilot
 
-Ngày cập nhật: 21/12/2026. Code benchmark gần nhất đã push trên nhánh `smart` (commit `bffaf93`); không sửa `main`.
+Ngày cập nhật: 22/12/2026. Code và benchmark trước đó đã push trên nhánh `smart` (commit `c4f5209`); không sửa `main`.
 
 ## Quyết định model
 
-Giữ `models/yolo26n-head-person.pt` làm baseline: YOLO26n P2, class 0 Head, class 1 Person, một lần inference sinh hai loại box; Head/Person tracker và count filter độc lập. Không thay bằng fine-tune mới vì Head/count regression trên independent test. OpenVINO FP32 là backend runtime thử nghiệm, không đổi weights; throughput steady-state nhanh hơn trong phép đo CPU nhưng cần RAM peak nhiều hơn.
+Giữ `models/yolo26n-head-person.pt` làm baseline: YOLO26n P2, class 0 Head, class 1 Person, một lần inference sinh hai loại box; Head/Person tracker và count filter độc lập. Fine-tune mở rộng tăng Person detection nhưng giảm Head detection; Person count tăng nhẹ theo threshold validation đã chọn, còn Head count giảm. Không thay model mặc định. OpenVINO FP32 là backend runtime thử nghiệm, không đổi weights; throughput steady-state nhanh hơn trong phép đo CPU nhưng cần RAM peak nhiều hơn.
 
 ## Acceptance matrix
 
 | Yêu cầu | Trạng thái | Bằng chứng |
 |---|---|---|
-| Head Precision ≥80% | **NOT MET** | Holdout baseline conf 0,05: 54,9%; tuned conf 0,40: 78,4%. |
-| Head Recall ≥80% | **NOT MET** | Holdout 76,3% ở conf 0,05; 68,9% ở tuned conf 0,40. |
-| Person Precision ≥80% | **NOT MET** | 37,0% ở conf 0,05; 56,0% ở tuned conf 0,40. |
-| Person Recall ≥80% | **NOT MET** | 52,7% ở conf 0,05; 43,8% ở tuned conf 0,40. |
-| Head Counting Accuracy ≥80% | **NOT MET** | 54,3% ở conf 0,05; 72,1% trên holdout ở tuned conf 0,40. |
-| Person Counting Accuracy ≥80% | **NOT MET** | 54,4% ở conf 0,05; 67,3% trên holdout ở tuned conf 0,40. |
+| Head Precision ≥80% | **MET ALONE AT ONE THRESHOLD** | Baseline holdout conf 0,46: 81,0%; Recall tại ngưỡng đó chỉ 67,2%, nên Head không đạt Precision và Recall đồng thời. |
+| Head Recall ≥80% | **NOT MET** | Cao nhất trong các ngưỡng đã thử là 76,8% ở candidate conf 0,05; baseline đạt 76,3%. |
+| Person Precision ≥80% | **NOT MET** | Cao nhất trong các ngưỡng đã thử là 69,7% ở candidate conf 0,46. |
+| Person Recall ≥80% | **NOT MET** | Cao nhất trong các ngưỡng đã thử là 73,6% ở candidate conf 0,05. |
+| Head Counting Accuracy ≥80% | **NOT MET** | Baseline conf 0,46 được chọn trên validation: 70,32% trên holdout. |
+| Person Counting Accuracy ≥80% | **NOT MET** | Candidate conf 0,30 được chọn trên validation: 64,90% trên holdout; baseline conf 0,46 đạt 62,25%. |
 | Đếm Head/Person độc lập | **PASS (code-level)** | Tracker/filter riêng trong demo và SMART ROOM; unit/contract tests pass. |
 | CPU/RAM measurement | **PASS (still-image benchmark only)** | Intel i7-13620H: PyTorch 26,6 images/s, peak RSS 676 MB; OpenVINO 49,1 images/s, peak RSS 955 MB sau warm-up. |
 | Webcam 4–5 người thật | **NOT VERIFIED** | Webcam smoke chạy nhưng không có GT/khung người được xác nhận. |
@@ -26,7 +26,7 @@ Giữ `models/yolo26n-head-person.pt` làm baseline: YOLO26n P2, class 0 Head, c
 
 ## Dữ liệu và training
 
-Train fine-tune local 3 epochs từ checkpoint trước đó (không từ đầu), 1.570 train images density-filtered. Test độc lập: 100 ảnh public 4–5 người, 405 Head/450 Person boxes. Candidate tăng Person mAP50 từ 31,8% lên 46,3% ở conf 0,05 nhưng giảm Head mAP50 từ 68,7% xuống 64,2% và làm Counting Accuracy của cả hai class kém hơn. Tất cả dataset/checkpoint/ảnh giữ trong `.codex-build/` và không commit.
+Fine-tune bổ sung 8 epoch từ candidate trước (không train từ đầu), cùng 1.570 train images density-filtered. Trên independent test 100 ảnh public 4–5 người, ở conf 0,05 candidate Person mAP50 tăng từ 31,8% lên 48,9%, còn Head mAP50 giảm từ 68,7% xuống 63,9%. Ở ngưỡng được chọn trên validation riêng cho từng class, Person detection và Counting Accuracy cải thiện nhẹ; Head detection và Counting Accuracy giảm. Checkpoint/dataset/ảnh giữ trong `.codex-build/`, không commit. Chi tiết: [extended fine-tune benchmark](extended_finetune_benchmark.md).
 
 ## Lệnh chạy
 
@@ -37,8 +37,8 @@ Train fine-tune local 3 epochs từ checkpoint trước đó (không từ đầu
 .\.venv\Scripts\python.exe demo_lop_hoc.py --source camera --max-frames 90
 ```
 
-Dashboard hiển thị Head/Person count, confidence thresholds, detection/processing FPS, CPU/RAM, model, resolution và camera status. Cúi đầu/hướng đầu lệch được trình bày như quan sát, không suy luận mức độ tập trung. Xem [benchmark phase 2](phase2_benchmark.md) cho protocol và metrics đầy đủ.
+Dashboard hiển thị Head/Person count, confidence thresholds, detection/processing FPS, CPU/RAM, model, resolution và camera status. Cúi đầu/hướng đầu lệch được trình bày như quan sát, không suy luận mức độ tập trung. Xem [benchmark phase 2](phase2_benchmark.md) và [extended fine-tune benchmark](extended_finetune_benchmark.md) cho protocol và metrics đầy đủ.
 
 ## Kết luận
 
-Pilot code/data/testing hoàn tất ở phạm vi public still images và CPU. Mục tiêu 80% chưa đạt; webcam 4–5 người, video lớp thật, Camo và tracking accuracy còn thiếu bằng chứng. Không được coi kết quả này là xác nhận vận hành lớp học.
+Pilot code/data/testing đã hoàn tất ở phạm vi public still images và CPU, nhưng mục tiêu nghiệm thu chưa đạt đầy đủ. Head Precision vượt 80% riêng lẻ ở một ngưỡng; Head Recall và Counting Accuracy vẫn dưới 80%, Person metrics cũng dưới ngưỡng. Webcam 4–5 người, video lớp thật, Camo và tracking accuracy còn thiếu bằng chứng. Không coi kết quả này là xác nhận vận hành lớp học.

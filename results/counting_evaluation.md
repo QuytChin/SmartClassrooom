@@ -20,3 +20,7 @@ Counting Accuracy được tính theo từng ảnh: `max(0, 1 - abs(predicted_co
 ## Diễn giải
 
 Con số 30% ban đầu là **Exact Count Rate** của baseline Head ở conf 0,05, không phải Counting Accuracy. Theo công thức mục tiêu, Head ở cùng cấu hình đạt 54,3%. Mục tiêu vẫn chưa đạt. Tăng confidence giảm false positives và MAE ở một số điểm nhưng làm giảm Recall; threshold riêng theo dataset validation chưa sửa được lỗi model/annotation tổng quát.
+
+## Extended fine-tune candidate
+
+Thresholds were selected on target validation (59 images), separately per class. On the independent 100-image test, baseline Head conf 0,46 achieved MAE 1,11, Counting Accuracy 70,32%, Exact Count Rate 41%; candidate Head conf 0,40 achieved 1,16, 67,94%, 37%. Baseline Person conf 0,46 achieved 1,73, 62,25%, 19%; candidate Person conf 0,30 achieved 1,63, 64,90%, 24%. Candidate slightly improves Person counting at selected thresholds but reduces Head counting. No class reaches 80% Counting Accuracy on test. See [extended fine-tune benchmark](extended_finetune_benchmark.md).
