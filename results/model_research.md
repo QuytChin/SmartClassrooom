@@ -21,3 +21,9 @@ Cập nhật 21/12/2026. Mục tiêu là đạt ít nhất 80% riêng cho Precis
 - OpenVINO: [Ultralytics OpenVINO integration](https://docs.ultralytics.com/integrations/openvino).
 
 Chi tiết A/B và cấu hình trong [benchmark phase 2](phase2_benchmark.md). Không chọn model theo metric trung bình của hai lớp; mọi kết luận tách Head và Person.
+
+## Dataset audit follow-up
+
+The official [StudentAct dataset page](https://sigm-seee.github.io/datasets/StudentAct.html) describes 31,046 classroom images and categories for `head`, sitting, standing, raising-hand, using-phone and sleeping. Its published category list does not include a full-person box class. Access requires signing a commitment and emailing the database administrator; the terms also prohibit redistribution and modification of the dataset. It is therefore not an immediately downloadable, license-cleared dual-class Head + Person source, and was not acquired or used. The official page says the recorded classroom collection and associated data are copyrighted by HUST.
+
+CrowdHuman does provide paired head, visible-body and full-body boxes, according to its [official annotation documentation](https://www.crowdhuman.org/download). The repository has the CrowdHuman-pretrained dual-class checkpoint, but no CrowdHuman raw archive or annotation files. Its terms restrict data to non-commercial research/education and prohibit image redistribution. The project did not download another copy during this benchmark continuation; further use would need a measured reason because the baseline checkpoint already comes from this source.
