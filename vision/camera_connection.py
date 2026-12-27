@@ -24,3 +24,17 @@ class CameraReadMonitor:
 def reconnect_due(now: float, last_attempt: float, interval: float) -> bool:
     """Return whether a monotonic reconnect interval has elapsed."""
     return now - last_attempt >= interval
+
+
+def should_attempt_reconnect(
+    camera_open: bool,
+    retry_enabled: bool,
+    user_inspecting_static_image: bool,
+    now: float,
+    last_attempt: float,
+    interval: float,
+) -> bool:
+    """Retry missing camera only when auto-retry is enabled and no static scan is pinned."""
+    if camera_open or not retry_enabled or user_inspecting_static_image:
+        return False
+    return reconnect_due(now, last_attempt, interval)

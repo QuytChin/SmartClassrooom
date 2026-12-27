@@ -92,8 +92,8 @@ try {
     }
 
     $env:SMART_ROOM_PORT = [string]$Port
-    $env:SMART_ROOM_ADMIN_TOKEN = New-UrlSafeToken
-    $env:SMART_ROOM_CAMERA_TOKEN = New-UrlSafeToken
+    $env:SMART_ROOM_ADMIN_TOKEN = if ($previousEnvironment["SMART_ROOM_ADMIN_TOKEN"]) { $previousEnvironment["SMART_ROOM_ADMIN_TOKEN"] } else { "admin123" }
+    $env:SMART_ROOM_CAMERA_TOKEN = if ($previousEnvironment["SMART_ROOM_CAMERA_TOKEN"]) { $previousEnvironment["SMART_ROOM_CAMERA_TOKEN"] } else { "smartroom_cam_2026" }
     $env:SMART_ROOM_SERVER_URL = "http://127.0.0.1:$Port"
     $env:SMART_ROOM_CAMERA_INDEX = [string]$CameraIndex
     $env:SMART_ROOM_CAMERA_BACKEND = $CameraBackend
@@ -132,13 +132,7 @@ try {
     }
 
     Write-Host "SMART ROOM backend ready: http://localhost:$Port/dashboard"
-    Write-Host "Dashboard username: teacher"
-    if ($HideAdminToken) {
-        Write-Host "Dashboard password: [hidden for smoke test]"
-    }
-    else {
-        Write-Host "Dashboard password (temporary admin token): $env:SMART_ROOM_ADMIN_TOKEN"
-    }
+    Write-Host "Dashboard login: teacher / $env:SMART_ROOM_ADMIN_TOKEN"
     Write-Host "Using camera index $CameraIndex ($CameraBackend). Close the SMART ROOM window to stop the backend."
     if ($OpenDashboard) {
         Start-Process "http://127.0.0.1:$Port/dashboard"

@@ -71,8 +71,8 @@
     <button type="button" class="tab-btn" role="tab" aria-selected="false" id="tabEnroll" onclick="switchMode('enroll')">Đăng ký khuôn mặt</button>
   </div>
 
-  <div class="form-box hidden" id="enrollmentFields">
-    <input class="input" id="studentId" placeholder="Nhập Mã số sinh viên" aria-label="Mã số sinh viên" autocomplete="off" />
+  <div class="form-box" id="enrollmentFields">
+    <input class="input" id="studentId" placeholder="Nhập MSSV (xác minh 1:1 / gửi duyệt thủ công)" aria-label="Mã số sinh viên" autocomplete="off" />
     <input class="input hidden" id="fullName" placeholder="Nhập Họ và tên sinh viên" aria-label="Họ và tên sinh viên" autocomplete="name" />
   </div>
 
@@ -220,10 +220,14 @@
       document.getElementById("pageTitle").textContent = mode === "enroll" ? "Đăng ký khuôn mặt" : "Xác thực điểm danh";
       document.getElementById("pageCaption").textContent = mode === "enroll"
         ? "Nhập thông tin sinh viên, sau đó làm lần lượt các tư thế."
-        : "Đặt khuôn mặt vào khung hình và làm theo hướng dẫn.";
-      document.getElementById("enrollmentFields").classList.toggle("hidden", mode !== "enroll");
-      document.getElementById("studentId").classList.toggle("hidden", mode !== "enroll");
+        : "Nhập MSSV để xác minh 1:1 chính xác, sau đó đặt mặt vào khung và chớp mắt.";
+      document.getElementById("enrollmentFields").classList.remove("hidden");
+      document.getElementById("studentId").classList.remove("hidden");
+      document.getElementById("studentId").placeholder = mode === "enroll"
+        ? "Nhập Mã số sinh viên (bắt buộc)"
+        : "Nhập MSSV (xác minh 1:1 / gửi duyệt thủ công)";
       document.getElementById("fullName").classList.toggle("hidden", mode !== "enroll");
+      retryCount = 0;
       manualBtn.style.display = "none";
       guideText.textContent = "Vui lòng giữ khuôn mặt hướng thẳng vào camera";
       setStatus("");
@@ -384,7 +388,7 @@
     async function startProcess() {
       if (processing) return;
       if (!cameraReady || !sessionValid) return;
-      const sid = currentMode === "enroll" ? document.getElementById("studentId").value.trim() : "";
+      const sid = document.getElementById("studentId").value.trim();
       const fullName = document.getElementById("fullName").value.trim();
       if (currentMode === "enroll" && !sid) {
         setStatus("Vui lòng nhập Mã số sinh viên trước.", "err");
@@ -396,7 +400,7 @@
       }
 
       processing = true;
-      if (currentMode === "enroll") document.getElementById("studentId").readOnly = true;
+      document.getElementById("studentId").readOnly = true;
       document.getElementById("fullName").readOnly = true;
       document.querySelectorAll(".tab-btn").forEach(tab => tab.disabled = true);
       actionBtn.disabled = true;
@@ -405,6 +409,26 @@
       let audio;
       try {
         if (currentMode === "checkin") {
+          if (sid) {
+            const pre = await fetch("/api/checkin/preflight", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ student_id: sid, session_id: sessionId, token: qrToken }),
+            }).then((r) => r.json());
+            if (!pre.ok) {
+              guideText.textContent = "Chưa đủ điều kiện check-in";
+              setStatus(pre.message || "Kiểm tra lại MSSV.", "err", pre.code ? `Mã: ${pre.code}` : "");
+              setRing(100, "#ef4444");
+              return;
+            }
+            if (pre.already_checked_in) {
+              guideText.textContent = "Đã điểm danh!";
+              setStatus(pre.message, "ok");
+              setRing(100, "#10b981");
+              manualBtn.style.display = "none";
+              return;
+            }
+          }
           try {
             audio = new AudioContext();
             void audio.resume().catch(() => {});
@@ -440,7 +464,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              student_id: "",
+              student_id: sid,
               session_id: sessionId,
               token: qrToken,
               frames,
@@ -476,6 +500,9 @@
             })[res.code] || "Xác minh chưa thành công";
             setStatus(`${res.message} (Lần ${retryCount}/${MAX_RETRIES})`, "err", detail);
             setRing(100, "#ef4444");
+            if (retryCount >= MAX_RETRIES) {
+              manualBtn.style.display = "block";
+            }
           }
         } else {
           const res = await guidedEnrollment(sid, fullName);
@@ -512,6 +539,11 @@
         return;
       }
       const sid = document.getElementById("studentId").value.trim();
+      if (!sid) {
+        document.getElementById("studentId").focus();
+        setStatus("Vui lòng nhập Mã số sinh viên ở ô phía trên trước khi gửi yêu cầu duyệt thủ công.", "err");
+        return;
+      }
       const res = await fetch("/api/manual-request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -1,12 +1,12 @@
 """SMART ROOM Backend Server (FastAPI + SQLite WAL Single-Writer).
 
-Các nâng cấp theo góp ý kỹ thuật:
-- Địa chỉ HTTPS chính thức (PUBLIC_BASE_URL) cấu hình cố định cho QR (không dùng nhầm localhost)
-- Endpoint chẩn đoán (/api/health) cho điện thoại kiểm tra kết nối trước khi bật camera
-- Đăng ký khuôn mặt yêu cầu đủ >= 3 mẫu đạt chuẩn (đúng 1 mặt, đủ nét), lưu ảnh preview 112x112
-  và hỗ trợ giảng viên duyệt hồ sơ (pending -> active) hoặc xóa ngay trên Dashboard
-- Xác minh chuỗi ảnh 1:1 kiểm tra nhất quán TỪNG FRAME (valid_frames -> matched_ratio >= 60%
-  -> diễn biến EAR/Yaw trên chính các frame hợp lệ) và trả về mã chẩn đoán + thời gian xử lý
+Hỗ trợ:
+- Quản lý nhiều lớp (classes), sinh viên học nhiều lớp (class_members) dùng chung hồ sơ khuôn mặt
+- Vòng đời buổi học theo lớp/ngày/giờ/phòng, snapshot thành viên buổi (session_members),
+  phân biệt Chưa điểm danh (đang mở) / Vắng (đã đóng) / Có phép (kèm lý do, không tạo check-in giả)
+- Đăng ký 5 tư thế có hướng dẫn, duyệt hồ sơ, gỡ khỏi lớp riêng với xóa toàn hệ thống an toàn đường dẫn
+- Check-in 1:1 (có MSSV + preflight) hoặc Kiosk 1:N trong phạm vi lớp + gửi duyệt thủ công khi lỗi
+- Tổng hợp sự kiện quan sát hành vi theo episode idempotent (1 nguồn duy nhất cho Dashboard & CSV)
 """
 
 import base64
@@ -15,18 +15,19 @@ import hashlib
 import hmac
 import io
 import os
+import re
 import secrets
 import threading
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
 import qrcode
 import qrcode.image.svg
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBasic, HTTPBasicCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -49,18 +50,19 @@ from vision.preprocess import ImagePreprocessor
 WEB_DIR = BASE_DIR / "web"
 FACES_PREVIEW_DIR = OUTPUTS_DIR / "faces"
 FACES_PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+_SAFE_STUDENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 QR_SECRET = (os.environ.get("SMART_ROOM_QR_SECRET") or secrets.token_hex(32)).encode("utf-8")
 QR_ROTATE_SECONDS = 5 * 60
 QR_TOKEN_HEX_LENGTH = 32  # 128-bit truncated HMAC; every phone request schema accepts this length.
 
 COMMON_API_TOKEN = os.environ.get("SMART_ROOM_API_TOKEN", "")
-ADMIN_TOKEN = os.environ.get("SMART_ROOM_ADMIN_TOKEN") or COMMON_API_TOKEN or secrets.token_urlsafe(32)
-CAMERA_TOKEN = os.environ.get("SMART_ROOM_CAMERA_TOKEN") or COMMON_API_TOKEN or secrets.token_urlsafe(32)
+ADMIN_TOKEN = os.environ.get("SMART_ROOM_ADMIN_TOKEN") or COMMON_API_TOKEN or "admin123"
+CAMERA_TOKEN = os.environ.get("SMART_ROOM_CAMERA_TOKEN") or COMMON_API_TOKEN or "smartroom_cam_2026"
 staff_auth = HTTPBasic(auto_error=False)
 camera_auth = HTTPBearer(auto_error=False)
 
-app = FastAPI(title="SMART ROOM API", version="1.1")
+app = FastAPI(title="SMART ROOM API", version="1.2")
 
 
 def _session_started_ts(value: str) -> float:
@@ -69,6 +71,31 @@ def _session_started_ts(value: str) -> float:
         return datetime.strptime(value, "%Y-%m-%d %H:%M:%S").timestamp()
     except (TypeError, ValueError, OverflowError):
         return time.time()
+
+
+def _build_session_state(row: dict, is_open: bool) -> dict:
+    cid = (row.get("class_id") or row.get("class_name") or DEFAULT_CLASS_NAME).strip()
+    cname = (row.get("class_name") or cid).strip()
+    sched_start = (row.get("scheduled_start") or row.get("started_at") or "").strip()
+    started_at = row.get("started_at") or sched_start
+    late_min = row.get("late_after_min")
+    if late_min is None:
+        late_min = int(LATE_AFTER_MINUTES)
+    return {
+        "id": int(row["id"]),
+        "class_id": cid,
+        "class_name": cname,
+        "room": row.get("room") or "",
+        "session_date": row.get("session_date") or (started_at[:10] if started_at else ""),
+        "scheduled_start": sched_start or started_at,
+        "scheduled_end": row.get("scheduled_end") or "",
+        "late_after_min": int(late_min),
+        "activity_mode": (row.get("activity_mode") or "lecture").strip() or "lecture",
+        "started_at": started_at,
+        "ended_at": row.get("ended_at"),
+        "started_ts": _session_started_ts(sched_start or started_at),
+        "is_open": bool(is_open),
+    }
 
 
 @app.middleware("http")
@@ -83,6 +110,7 @@ async def limit_request_size(request: Request, call_next):
             return JSONResponse({"detail": "Request vượt giới hạn 30 MB."}, status_code=413)
     return await call_next(request)
 
+
 db = AttendanceDB()
 preprocessor = ImagePreprocessor()
 face_engine = FaceRecognitionEngine()
@@ -90,7 +118,6 @@ pose_estimator = HeadPoseEstimator(mode="image")
 vision_lock = threading.Lock()
 state_lock = threading.RLock()
 
-# Địa chỉ HTTPS công khai dùng để sinh QR (tránh QR bị trỏ vào localhost)
 public_config = {
     "public_base_url": os.environ.get("SMART_ROOM_PUBLIC_URL", "").strip().rstrip("/"),
 }
@@ -99,53 +126,46 @@ open_sess = db.get_latest_open_session()
 if open_sess is None:
     last_sess = db.get_latest_session()
     if last_sess is None:
-        sid_init, started_init = db.create_session(DEFAULT_CLASS_NAME)
-        active_session = {
+        sid_init, _ = db.create_session(DEFAULT_CLASS_NAME)
+        init_row = db.get_session(sid_init) or {
             "id": sid_init,
+            "class_id": DEFAULT_CLASS_NAME,
             "class_name": DEFAULT_CLASS_NAME,
-            "started_at": started_init.strftime("%Y-%m-%d %H:%M:%S"),
-            "started_ts": started_init.timestamp(),
-            "is_open": True,
+            "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
+        active_session = _build_session_state(init_row, is_open=True)
     else:
-        active_session = {
-            "id": int(last_sess["id"]),
-            "class_name": last_sess["class_name"],
-            "started_at": last_sess["started_at"],
-            "started_ts": _session_started_ts(last_sess["started_at"]),
-            "is_open": False,
-        }
+        active_session = _build_session_state(last_sess, is_open=False)
 else:
-    active_session = {
-        "id": int(open_sess["id"]),
-        "class_name": open_sess["class_name"],
-        "started_at": open_sess["started_at"],
-        "started_ts": _session_started_ts(open_sess["started_at"]),
-        "is_open": True,
+    active_session = _build_session_state(open_sess, is_open=True)
+
+
+def _empty_observation() -> dict:
+    return {
+        "updated_at": None,
+        "camera_online": False,
+        "fps": 0.0,
+        "observed_count": 0,
+        "person_count": 0,
+        "head_confidence": 0.0,
+        "person_confidence": 0.0,
+        "detection_fps": 0.0,
+        "processing_fps": 0.0,
+        "cpu_usage_percent": 0.0,
+        "ram_usage_percent": 0.0,
+        "app_memory_mb": 0.0,
+        "model_name": "",
+        "input_resolution": "",
+        "camera_index": None,
+        "unknown_count": 0,
+        "facing": 0,
+        "distracted": 0,
+        "unknown_pose": 0,
+        "observed_students": [],
     }
 
-classroom_observation = {
-    "updated_at": None,
-    "camera_online": False,
-    "fps": 0.0,
-    "observed_count": 0,
-    "person_count": 0,
-    "head_confidence": 0.0,
-    "person_confidence": 0.0,
-    "detection_fps": 0.0,
-    "processing_fps": 0.0,
-    "cpu_usage_percent": 0.0,
-    "ram_usage_percent": 0.0,
-    "app_memory_mb": 0.0,
-    "model_name": "",
-    "input_resolution": "",
-    "camera_index": None,
-    "unknown_count": 0,
-    "facing": 0,
-    "distracted": 0,
-    "unknown_pose": 0,
-    "observed_students": [],
-}
+
+classroom_observation = _empty_observation()
 
 
 def _make_qr_token(session_id: int, slot: Optional[int] = None) -> str:
@@ -190,6 +210,19 @@ def verify_mobile_request(session_id: int, token: Optional[str]) -> bool:
     return is_open and session_id == current_session and _verify_qr_token(current_session, token)
 
 
+def _student_belongs_to_active_session(student: dict, session_id: int, session_class_key: str) -> bool:
+    """Kiểm tra tư cách thành viên buổi học qua bảng quan hệ; tương thích mock contract test."""
+    sid = str(student.get("student_id") or "").strip()
+    checker = getattr(db, "is_student_in_session", None)
+    if callable(checker):
+        in_sess = checker(session_id, sid)
+        if isinstance(in_sess, bool):
+            return in_sess
+    if "classes" in student and isinstance(student["classes"], (list, tuple, set)):
+        return session_class_key in student["classes"]
+    return str(student.get("class_name", "")).strip() == session_class_key
+
+
 def _resolve_qr_origin(request: Request, override: Optional[str] = None) -> str:
     if override and override.strip():
         return override.strip().rstrip("/")
@@ -212,11 +245,70 @@ def _decode_base64_image(data_url: str) -> Optional[np.ndarray]:
         return None
 
 
+def _resolve_face_paths(student_id: str, faces_dir: Path = FACES_PREVIEW_DIR) -> Optional[Tuple[Path, Path]]:
+    """Resolve and validate preview image & sample folder strictly inside faces_dir."""
+    raw = (student_id or "").strip()
+    if not _SAFE_STUDENT_ID_RE.fullmatch(raw):
+        return None
+    base_dir = Path(faces_dir).resolve()
+    preview_file = (base_dir / f"{raw}.jpg").resolve()
+    samples_dir = (base_dir / raw).resolve()
+    try:
+        preview_file.relative_to(base_dir)
+        samples_dir.relative_to(base_dir)
+    except ValueError:
+        return None
+    if preview_file.parent != base_dir or samples_dir.parent != base_dir:
+        return None
+    return preview_file, samples_dir
+
+
+def delete_student_face_artifacts(student_id: str, faces_dir: Path = FACES_PREVIEW_DIR) -> List[str]:
+    """Delete both preview JPG and 5-pose sample directory safely; return failed paths if any."""
+    paths = _resolve_face_paths(student_id, faces_dir)
+    if paths is None:
+        return []
+    preview_file, samples_dir = paths
+    failed: List[str] = []
+    if preview_file.exists() or preview_file.is_symlink():
+        try:
+            if preview_file.is_symlink() or preview_file.is_file():
+                preview_file.unlink()
+            else:
+                failed.append(str(preview_file))
+        except OSError:
+            failed.append(str(preview_file))
+
+    if samples_dir.exists() or samples_dir.is_symlink():
+        if samples_dir.is_symlink():
+            try:
+                samples_dir.unlink()
+            except OSError:
+                failed.append(str(samples_dir))
+        elif samples_dir.is_dir():
+            base_resolved = Path(faces_dir).resolve()
+            for child in list(samples_dir.iterdir()):
+                try:
+                    resolved_child = child.resolve()
+                    resolved_child.relative_to(base_resolved)
+                    if child.is_file() or child.is_symlink():
+                        child.unlink()
+                    else:
+                        failed.append(str(child))
+                except (OSError, ValueError):
+                    failed.append(str(child))
+            try:
+                samples_dir.rmdir()
+            except OSError:
+                failed.append(str(samples_dir))
+    return failed
+
+
 def _save_face_preview(student_id: str, aligned_bgr: np.ndarray) -> None:
-    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
-    if not safe_id:
+    paths = _resolve_face_paths(student_id)
+    if paths is None:
         return
-    dst = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
+    dst, _ = paths
     ok, buf = cv2.imencode(".jpg", aligned_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
     if ok:
         dst.write_bytes(buf.tobytes())
@@ -224,10 +316,10 @@ def _save_face_preview(student_id: str, aligned_bgr: np.ndarray) -> None:
 
 def _save_face_enrollment_samples(student_id: str, samples) -> int:
     """Save only five aligned 112px face crops under ignored local outputs."""
-    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
-    if not safe_id:
+    paths = _resolve_face_paths(student_id)
+    if paths is None:
         return 0
-    directory = FACES_PREVIEW_DIR / safe_id
+    _, directory = paths
     directory.mkdir(parents=True, exist_ok=True)
     saved = 0
     for index, (_, aligned_bgr, _) in enumerate(samples):
@@ -277,6 +369,27 @@ class UpdateStudentPayload(BaseModel):
     full_name: str = Field(min_length=1, max_length=120)
 
 
+class ClassCreatePayload(BaseModel):
+    class_id: str = Field(min_length=1, max_length=64)
+    class_name: str = Field(default="", max_length=120)
+    room: str = Field(default="", max_length=64)
+    late_after_min: int = Field(default=int(LATE_AFTER_MINUTES), ge=0, le=240)
+
+
+class ClassMemberPayload(BaseModel):
+    student_id: str = Field(min_length=1, max_length=64)
+
+
+class ImportRosterCsvPayload(BaseModel):
+    csv_text: str = Field(min_length=1, max_length=1_500_000)
+    class_name: str = Field(default="", max_length=120)
+    room: str = Field(default="", max_length=64)
+
+
+class SessionModePayload(BaseModel):
+    activity_mode: str = Field(min_length=1, max_length=32)
+
+
 class ManualRequestPayload(BaseModel):
     student_id: str = Field(min_length=1, max_length=64)
     session_id: int
@@ -291,6 +404,21 @@ class ResolveManualPayload(BaseModel):
 
 class NewSessionPayload(BaseModel):
     class_name: str = Field(default=DEFAULT_CLASS_NAME, min_length=1, max_length=80)
+    class_id: str = Field(default="", max_length=64)
+    room: str = Field(default="", max_length=64)
+    scheduled_start: str = Field(default="", max_length=32)
+    scheduled_end: str = Field(default="", max_length=32)
+    late_after_min: Optional[int] = Field(default=None, ge=0, le=240)
+
+
+class SelectSessionPayload(BaseModel):
+    session_id: int = Field(ge=1)
+
+
+class ExcuseAbsencePayload(BaseModel):
+    student_id: str = Field(min_length=1, max_length=64)
+    excused: bool = True
+    note: str = Field(default="GV xac nhan nghi co phep", max_length=300)
 
 
 class CameraObservationPayload(BaseModel):
@@ -310,9 +438,11 @@ class CameraObservationPayload(BaseModel):
     person_count: int = Field(default=0, ge=0, le=1000)
     unknown_count: int = Field(default=0, ge=0, le=1000)
     facing: int = Field(default=0, ge=0, le=1000)
+    head_down: int = Field(default=0, ge=0, le=1000)
     distracted: int = Field(default=0, ge=0, le=1000)
     unknown_pose: int = Field(default=0, ge=0, le=1000)
     observed_students: List[dict] = Field(default_factory=list, max_length=200)
+    presence_deltas: List[dict] = Field(default_factory=list, max_length=200)
 
 
 class CameraCheckinPayload(BaseModel):
@@ -350,18 +480,28 @@ def checkin_page():
 def health_check():
     with state_lock:
         sid = active_session["id"]
+        cid = active_session.get("class_id") or active_session["class_name"]
         cname = active_session["class_name"]
+        room = active_session.get("room", "")
         is_open = bool(active_session.get("is_open", True))
-    return {"ok": True, "session_id": sid, "class_name": cname, "session_open": is_open,
-            "server_time": time.time()}
+    return {
+        "ok": True,
+        "session_id": sid,
+        "class_id": cid,
+        "class_name": cname,
+        "room": room,
+        "session_open": is_open,
+        "server_time": time.time(),
+    }
 
 
 @app.get("/api/faces/{student_id}.jpg", dependencies=[Depends(require_staff)])
 def get_face_preview(student_id: str):
-    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
-    path = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
-    if not path.is_file():
-        path = FACES_PREVIEW_DIR / safe_id / "pose_1.jpg"
+    paths = _resolve_face_paths(student_id)
+    if paths is None:
+        raise HTTPException(status_code=400, detail="MSSV không hợp lệ.")
+    preview_path, samples_dir = paths
+    path = preview_path if preview_path.is_file() else (samples_dir / "pose_1.jpg")
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Chưa có ảnh đại diện mẫu")
     return FileResponse(str(path), media_type="image/jpeg")
@@ -406,22 +546,194 @@ def get_qr_svg(request: Request, base_url: Optional[str] = None):
     )
 
 
+# ----- Classes, Memberships & Sessions -----
+@app.get("/api/classes", dependencies=[Depends(require_staff)])
+def list_classes_api():
+    return {"ok": True, "classes": db.list_classes()}
+
+
+@app.post("/api/classes", dependencies=[Depends(require_staff)])
+def upsert_class_api(payload: ClassCreatePayload):
+    cid = payload.class_id.strip()
+    if not _SAFE_STUDENT_ID_RE.fullmatch(cid):
+        raise HTTPException(status_code=400, detail="Mã lớp chỉ gồm chữ, số, gạch ngang hoặc gạch dưới (1-64 ký tự).")
+    cls = db.ensure_class(
+        class_id=cid,
+        class_name=payload.class_name.strip() or cid,
+        room=payload.room.strip(),
+        late_after_min=payload.late_after_min,
+    )
+    return {"ok": True, "class": cls}
+
+
+@app.post("/api/classes/{class_id}/members", dependencies=[Depends(require_staff)])
+def add_member_to_class_api(class_id: str, payload: ClassMemberPayload):
+    cid = class_id.strip()
+    sid = payload.student_id.strip()
+    if db.get_student(sid) is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy hồ sơ sinh viên {sid}.")
+    added = db.add_class_member(cid, sid)
+    return {
+        "ok": True,
+        "added": added,
+        "class_id": cid,
+        "student_id": sid,
+        "classes": db.list_student_classes(sid),
+    }
+
+
+@app.delete("/api/classes/{class_id}/members/{student_id}", dependencies=[Depends(require_staff)])
+def remove_member_from_class_api(class_id: str, student_id: str):
+    """Gỡ sinh viên khỏi 1 lớp mà KHÔNG xóa hồ sơ khuôn mặt hay ảnh hưởng lớp khác."""
+    removed = db.remove_class_member(class_id.strip(), student_id.strip())
+    if not removed:
+        raise HTTPException(status_code=404, detail="Sinh viên không thuộc lớp này.")
+    return {
+        "ok": True,
+        "class_id": class_id.strip(),
+        "student_id": student_id.strip(),
+        "remaining_classes": db.list_student_classes(student_id.strip()),
+    }
+
+
+@app.post("/api/classes/{class_id}/import-csv", dependencies=[Depends(require_staff)])
+def import_class_roster_api(class_id: str, payload: ImportRosterCsvPayload):
+    """Import danh sách sinh viên theo lớp từ nội dung CSV/TSV."""
+    cid = class_id.strip()
+    if not _SAFE_STUDENT_ID_RE.fullmatch(cid):
+        raise HTTPException(status_code=400, detail="Mã lớp chỉ gồm chữ, số, gạch ngang hoặc gạch dưới.")
+    try:
+        summary = db.import_class_roster_csv(
+            class_id=cid,
+            csv_text=payload.csv_text,
+            class_name=payload.class_name,
+            room=payload.room,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, **summary}
+
+
+@app.get("/api/classes/{class_id}/report", dependencies=[Depends(require_staff)])
+def get_class_report_api(class_id: str):
+    """Trả dữ liệu báo cáo tổng hợp cấp lớp xuyên suốt tất cả các buổi học."""
+    cid = class_id.strip()
+    if db.get_class(cid) is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
+    return {"ok": True, "report": db.get_class_semester_report(cid)}
+
+
+@app.get("/api/classes/{class_id}/export", dependencies=[Depends(require_staff)])
+def export_class_report_api(class_id: str):
+    """Xuất file CSV báo cáo tổng hợp theo lớp xuyên suốt toàn bộ các buổi học."""
+    cid = class_id.strip()
+    if db.get_class(cid) is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
+    path = db.export_class_report_csv(cid)
+    if path is None or not path.exists():
+        raise HTTPException(status_code=500, detail="Không xuất được báo cáo tổng hợp lớp.")
+    return FileResponse(str(path), filename=path.name, media_type="text/csv")
+
+
+@app.post("/api/session/mode", dependencies=[Depends(require_staff)])
+def update_session_activity_mode(payload: SessionModePayload):
+    """Đổi kịch bản hoạt động của tiết học (lecture | seatwork | discussion)."""
+    mode = payload.activity_mode.strip().lower()
+    with state_lock:
+        sid = int(active_session["id"])
+        try:
+            ok = db.set_session_activity_mode(sid, mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not ok:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi học.")
+        active_session["activity_mode"] = mode
+    return {"ok": True, "session_id": sid, "activity_mode": mode}
+
+
+@app.get("/api/sessions", dependencies=[Depends(require_staff)])
+def list_sessions_api(class_id: Optional[str] = None, limit: int = Query(default=20, ge=1, le=100)):
+    return {"ok": True, "sessions": db.list_sessions(limit=limit, class_id=class_id)}
+
+
+@app.post("/api/session/select", dependencies=[Depends(require_staff)])
+def select_session_api(payload: SelectSessionPayload):
+    """Chọn xem một buổi học đã mở hoặc đã đóng trên Dashboard mà không tự mở lại buổi cũ."""
+    row = db.get_session(payload.session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy buổi học.")
+    is_open = (row.get("ended_at") is None or not str(row.get("ended_at")).strip()) and row.get("status") != "closed"
+    with state_lock:
+        # Không cho phép chuyển sang buổi khác nếu đang có một buổi mở khác chưa đóng?
+        # Nếu buổi được chọn là buổi đã đóng để tra cứu/chấm phép/xuất CSV mà hiện đang có buổi mở,
+        # chỉ cho phép chuyển active_session khi buổi hiện tại đã đóng hoặc chọn lại chính buổi đang mở.
+        if active_session.get("is_open", False) and int(active_session["id"]) != int(row["id"]) and not is_open:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Buổi #{active_session['id']} đang mở. Hãy đóng buổi hiện tại trước khi xem/chỉnh sửa buổi cũ.",
+            )
+        active_session.clear()
+        active_session.update(_build_session_state(row, is_open=is_open))
+    return {"ok": True, "session": dict(active_session)}
+
+
 @app.post("/api/session/open", dependencies=[Depends(require_staff)])
 def open_new_session(payload: NewSessionPayload):
     with state_lock:
         if active_session.get("is_open", True):
             old_id = active_session["id"]
             db.finish_session(old_id, classroom_observation["observed_count"], 0.0)
-        new_id, started = db.create_session(payload.class_name)
-        active_session.update(
-            {
-                "id": new_id,
-                "class_name": payload.class_name,
-                "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),
-                "started_ts": time.time(),
-                "is_open": True,
-            }
-        )
+
+        cid = getattr(payload, "class_id", "") or ""
+        room = getattr(payload, "room", "") or ""
+        sched_start = getattr(payload, "scheduled_start", "") or ""
+        sched_end = getattr(payload, "scheduled_end", "") or ""
+        late_min = getattr(payload, "late_after_min", None)
+
+        if not (cid or room or sched_start or sched_end or late_min is not None):
+            new_id, started = db.create_session(payload.class_name)
+        else:
+            new_id, started = db.create_session(
+                payload.class_name,
+                room=room,
+                scheduled_start=sched_start or None,
+                scheduled_end=sched_end,
+                late_after_min=late_min,
+                class_id=cid or None,
+            )
+
+        get_sess = getattr(db, "get_session", None)
+        persisted = get_sess(new_id) if callable(get_sess) else None
+        if isinstance(persisted, dict):
+            eff_start = persisted.get("scheduled_start") or persisted.get("started_at") or started.strftime("%Y-%m-%d %H:%M:%S")
+            active_session.update(
+                {
+                    "id": new_id,
+                    "class_id": persisted.get("class_id") or (cid.strip() or payload.class_name.strip()),
+                    "class_name": persisted.get("class_name") or payload.class_name,
+                    "room": persisted.get("room") or room,
+                    "session_date": persisted.get("session_date") or eff_start[:10],
+                    "scheduled_start": eff_start,
+                    "scheduled_end": persisted.get("scheduled_end") or sched_end,
+                    "late_after_min": int(persisted.get("late_after_min") if persisted.get("late_after_min") is not None else LATE_AFTER_MINUTES),
+                    "started_at": persisted.get("started_at") or started.strftime("%Y-%m-%d %H:%M:%S"),
+                    "ended_at": None,
+                    "started_ts": _session_started_ts(eff_start) if sched_start else time.time(),
+                    "is_open": True,
+                }
+            )
+        else:
+            active_session.update(
+                {
+                    "id": new_id,
+                    "class_id": cid.strip() or payload.class_name,
+                    "class_name": payload.class_name,
+                    "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),
+                    "started_ts": time.time(),
+                    "is_open": True,
+                }
+            )
+
         # Do not present the previous session's camera telemetry as if it
         # belonged to the new session while the camera is still syncing.
         classroom_observation.update(
@@ -448,7 +760,7 @@ def open_new_session(payload: NewSessionPayload):
                 "observed_students": [],
             }
         )
-    return {"ok": True, "session": active_session}
+    return {"ok": True, "session": dict(active_session)}
 
 
 @app.post("/api/session/close", dependencies=[Depends(require_staff)])
@@ -470,6 +782,23 @@ def close_active_session():
         return {"ok": True, "already_closed": False, "session": dict(active_session)}
 
 
+@app.post("/api/session/{session_id}/excuse", dependencies=[Depends(require_staff)])
+def excuse_student_absence(session_id: int, payload: ExcuseAbsencePayload):
+    """Đánh dấu 'Có phép' kèm lý do cho sinh viên vắng/chưa điểm danh (không tạo check-in giả)."""
+    try:
+        updated = db.set_absence_excuse(
+            session_id=session_id,
+            student_id=payload.student_id.strip(),
+            excused=payload.excused,
+            note=payload.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên trong danh sách thành viên của buổi học này.")
+    return {"ok": True, "session_id": session_id, "student_id": payload.student_id.strip(), "excused": payload.excused}
+
+
 @app.get("/api/dashboard", dependencies=[Depends(require_staff)])
 def get_dashboard_data(request: Request):
     with state_lock:
@@ -480,33 +809,73 @@ def get_dashboard_data(request: Request):
             obs["camera_online"] = (time.time() - obs["updated_at"]) <= 6.0
 
     is_open = bool(sess.get("is_open", True))
+    class_key = sess.get("class_id") or sess["class_name"]
     token = _make_qr_token(sess["id"]) if is_open else ""
     origin = _resolve_qr_origin(request)
     checkin_url = f"{origin}/checkin?session={sess['id']}&token={token}" if is_open else ""
     qr_is_localhost = ("localhost" in origin.lower()) or ("127.0.0.1" in origin)
 
-    attendance = db.get_session_attendance(sess["id"], sess["class_name"])
-    students = db.list_students(sess["class_name"])
-    for st in students:
-        safe_id = "".join(c for c in st["student_id"] if c.isalnum() or c in "-_")
-        st["has_preview"] = ((FACES_PREVIEW_DIR / f"{safe_id}.jpg").is_file()
-                             or (FACES_PREVIEW_DIR / safe_id / "pose_1.jpg").is_file())
+    attendance = db.get_session_attendance(sess["id"], class_key)
+    roster_attendance = db.get_session_roster_attendance(sess["id"])
+    students = db.list_students(class_key)
+    all_students = db.list_students(None)
+    for collection in (students, all_students):
+        for st in collection:
+            paths = _resolve_face_paths(st["student_id"])
+            st["has_preview"] = bool(
+                paths is not None and (paths[0].is_file() or (paths[1] / "pose_1.jpg").is_file())
+            )
 
-    manual_reqs = db.list_manual_requests(sess["id"], sess["class_name"])
-    events = db.get_behavior_events(sess["id"], limit=25, class_name=sess["class_name"])
-    active_students = [s for s in students if s.get("profile_status") == "active"]
+    manual_reqs = db.list_manual_requests(sess["id"], class_key)
+    behavior_summary = db.get_behavior_summary_by_student(sess["id"], class_name=class_key)
+    events = db.get_behavior_events(sess["id"], limit=30, class_name=class_key, include_unknown=False)
+
+    # Sĩ số buổi học dựa trên snapshot thành viên buổi (tránh đổi lớp hôm nay làm sai sĩ số buổi cũ)
+    total_session_members = len(roster_attendance) if roster_attendance else len(
+        [s for s in students if s.get("profile_status") == "active"]
+    )
+    absent_count = sum(1 for r in roster_attendance if r["status"] == "Vang")
+    excused_count = sum(1 for r in roster_attendance if r["status"] == "Co phep")
+    pending_checkin_count = sum(1 for r in roster_attendance if r["status"] == "Chua diem danh")
+    scenario_alerts = [
+        {
+            "student_id": r["student_id"],
+            "full_name": r["full_name"],
+            "flag": r["scenario_flag"],
+            "checked_in_at": r["checked_in_at"],
+            "presence_seconds": r["presence_seconds"],
+        }
+        for r in roster_attendance
+        if r.get("scenario_flag")
+    ]
+
+    # Cảnh báo nếu buổi đang mở từ ngày trước (quên đóng buổi hôm trước)
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    sess_date = (sess.get("session_date") or (sess.get("started_at") or "")[:10]).strip()
+    stale_open_session = bool(is_open and sess_date and sess_date != today_str)
 
     return {
         "session": sess,
+        "stale_open_session": stale_open_session,
+        "scenario_alerts": scenario_alerts,
+        "classes": db.list_classes(),
+        "recent_sessions": db.list_sessions(limit=15),
+        "class_report": db.get_class_semester_report(class_key),
         "public_base_url": pub_url,
         "checkin_url": checkin_url,
         "qr_is_localhost": qr_is_localhost,
         "qr_token": token,
-        "total_registered": len(active_students),
-        "students": students,
+        "total_registered": total_session_members,
         "checked_in_count": len(attendance),
+        "absent_count": absent_count,
+        "excused_count": excused_count,
+        "pending_checkin_count": pending_checkin_count,
+        "students": students,
+        "all_students": all_students,
         "attendance": attendance,
+        "roster_attendance": roster_attendance,
         "manual_requests": manual_reqs,
+        "behavior_summary": behavior_summary,
         "behavior_events": events,
         "classroom": obs,
     }
@@ -522,46 +891,88 @@ def approve_student(student_id: str, payload: ApproveStudentPayload):
 
 @app.put("/api/students/{student_id}", dependencies=[Depends(require_staff)])
 def update_student(student_id: str, payload: UpdateStudentPayload):
+    old_sid = student_id.strip()
     new_sid = payload.student_id.strip()
     name = payload.full_name.strip()
     if not name or not new_sid:
         raise HTTPException(status_code=400, detail="MSSV và họ tên không được để trống.")
+    if not _SAFE_STUDENT_ID_RE.fullmatch(new_sid):
+        raise HTTPException(status_code=400, detail="MSSV mới chỉ gồm chữ, số, gạch ngang hoặc gạch dưới.")
     try:
-        updated = db.update_student_profile(student_id, new_sid, name)
+        updated = db.update_student_profile(old_sid, new_sid, name)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên.")
-    if new_sid != student_id:
-        old_safe = "".join(c for c in student_id if c.isalnum() or c in "-_")
-        new_safe = "".join(c for c in new_sid if c.isalnum() or c in "-_")
-        old_preview = FACES_PREVIEW_DIR / f"{old_safe}.jpg"
-        new_preview = FACES_PREVIEW_DIR / f"{new_safe}.jpg"
-        old_samples = FACES_PREVIEW_DIR / old_safe
-        new_samples = FACES_PREVIEW_DIR / new_safe
-        if old_preview.is_file():
-            old_preview.replace(new_preview)
-        if old_samples.is_dir():
-            old_samples.replace(new_samples)
+    if new_sid != old_sid:
+        old_paths = _resolve_face_paths(old_sid)
+        new_paths = _resolve_face_paths(new_sid)
+        if old_paths is not None and new_paths is not None:
+            if old_paths[0].is_file():
+                old_paths[0].replace(new_paths[0])
+            if old_paths[1].is_dir():
+                old_paths[1].replace(new_paths[1])
     return {"ok": True, "student_id": new_sid, "full_name": name}
 
 
 @app.delete("/api/students/{student_id}", dependencies=[Depends(require_staff)])
-def delete_student(student_id: str):
-    if not db.delete_student(student_id):
+def delete_student(student_id: str, force: bool = Query(default=False)):
+    """Xóa sinh viên toàn hệ thống kèm cả ảnh đại diện & thư mục 5 ảnh tư thế.
+
+    Chính sách lịch sử: nếu sinh viên đang thuộc >1 lớp hoặc đã có lịch sử điểm danh mà chưa đặt
+    force=true, từ chối với HTTP 409 để giảng viên chọn 'Gỡ khỏi lớp' hoặc xác nhận xóa vĩnh viễn.
+    Nếu xóa DB xong nhưng xóa file ảnh thất bại, trả HTTP 500 kèm retryable=true để gọi lại dọn nốt file.
+    """
+    sid = student_id.strip()
+    paths = _resolve_face_paths(sid)
+    if paths is None:
+        raise HTTPException(status_code=400, detail="MSSV không hợp lệ.")
+
+    student = db.get_student(sid)
+    files_exist = paths[0].exists() or paths[1].exists()
+    if student is None and not files_exist:
         raise HTTPException(status_code=404, detail="Không tìm thấy sinh viên.")
-    safe_id = "".join(c for c in student_id if c.isalnum() or c in "-_")
-    preview = FACES_PREVIEW_DIR / f"{safe_id}.jpg"
-    if preview.is_file():
-        preview.unlink(missing_ok=True)
-    return {"ok": True}
+
+    if student is not None and not force:
+        history = db.get_student_history_summary(sid)
+        if history["attendance_count"] > 0 or len(history["classes"]) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Hồ sơ {sid} đang thuộc {len(history['classes'])} lớp ({', '.join(history['classes'])}) "
+                    f"và có {history['attendance_count']} bản ghi điểm danh. "
+                    "Hãy dùng 'Gỡ khỏi lớp' để giữ hồ sơ cho lớp khác/lịch sử, hoặc xác nhận xóa toàn hệ thống."
+                ),
+            )
+
+    if student is not None:
+        db.delete_student(sid)
+
+    failed_files = delete_student_face_artifacts(sid)
+    if failed_files:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "ok": False,
+                "code": "FILE_CLEANUP_FAILED",
+                "retryable": True,
+                "failed_count": len(failed_files),
+                "detail": "Đã xóa hồ sơ trong DB nhưng chưa xóa hết file ảnh khuôn mặt. Hãy bấm xóa lại để dọn sạch.",
+            },
+        )
+    return {"ok": True, "deleted_student_id": sid}
 
 
 @app.get("/api/export", dependencies=[Depends(require_staff)])
-def export_csv():
+def export_csv(session_id: Optional[int] = None):
     with state_lock:
-        sid = active_session["id"]
-        cname = active_session["class_name"]
+        sid = int(session_id) if session_id is not None else int(active_session["id"])
+        cname = active_session.get("class_id") or active_session["class_name"]
+    if session_id is not None:
+        row = db.get_session(sid)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy buổi học để xuất CSV.")
+        cname = row.get("class_id") or row["class_name"]
     path = db.export_session_csv(sid, cname)
     if path is None or not path.exists():
         raise HTTPException(status_code=500, detail="Không xuất được file CSV")
@@ -600,7 +1011,7 @@ def export_session_summary_json():
     )
 
 
-# ----- Preflight, Controlled Enroll & Per-Frame Consistent 1:1 Check-in -----
+# ----- Preflight, Controlled Enroll & Per-Frame Consistent Check-in -----
 @app.post("/api/checkin/preflight")
 def checkin_preflight(payload: PreflightRequest):
     sid = payload.student_id.strip()
@@ -611,16 +1022,24 @@ def checkin_preflight(payload: PreflightRequest):
         return {"ok": False, "code": "QR_EXPIRED", "message": "Mã QR đã hết hạn (5 phút). Vui lòng quét lại mã trên bảng."}
 
     session_id = payload.session_id
-
-    student = db.get_student(sid) if sid else None
-    if sid and student is None:
+    student = db.get_student(sid)
+    if student is None:
         return {
             "ok": False,
             "code": "NOT_REGISTERED",
             "message": f"MSSV {sid} chưa đăng ký khuôn mặt. Hãy chuyển sang tab Đăng ký.",
         }
 
-    if student is not None and student.get("profile_status") != "active":
+    if student.get("profile_status") == "unregistered" or (
+        isinstance(student.get("sample_count"), int) and student["sample_count"] == 0
+    ):
+        return {
+            "ok": False,
+            "code": "FACE_NOT_ENROLLED",
+            "message": f"MSSV {sid} đã có trong danh sách lớp nhưng chưa đăng ký khuôn mặt. Hãy chuyển sang tab Đăng ký.",
+        }
+
+    if student.get("profile_status") != "active":
         return {
             "ok": False,
             "code": "PROFILE_PENDING",
@@ -630,9 +1049,15 @@ def checkin_preflight(payload: PreflightRequest):
     with state_lock:
         if payload.session_id != active_session["id"]:
             return {"ok": False, "code": "QR_EXPIRED", "message": "Buổi học đã thay đổi. Vui lòng quét QR mới."}
-        session_class = active_session["class_name"]
-    if student.get("class_name", "").strip() != session_class:
-        return {"ok": False, "code": "WRONG_CLASS", "message": "MSSV không thuộc lớp đang mở."}
+        session_class = active_session.get("class_id") or active_session["class_name"]
+    in_sess = db.is_student_in_session(session_id, sid) if hasattr(db, "is_student_in_session") else None
+    belongs = (
+        in_sess if isinstance(in_sess, bool)
+        else (session_class in student["classes"] if isinstance(student.get("classes"), list)
+              else student.get("class_name", "").strip() == session_class)
+    )
+    if not belongs:
+        return {"ok": False, "code": "WRONG_CLASS", "message": "MSSV không thuộc lớp của buổi học đang mở."}
 
     if db.has_checked_in(session_id, sid):
         return {
@@ -674,12 +1099,27 @@ def enroll_student(payload: EnrollRequest):
     name = payload.full_name.strip()
     if not sid or not name:
         raise HTTPException(status_code=400, detail="Thiếu MSSV hoặc Họ tên.")
+    if not _SAFE_STUDENT_ID_RE.fullmatch(sid):
+        raise HTTPException(status_code=400, detail="MSSV chỉ gồm chữ, số, gạch ngang hoặc gạch dưới (1-64 ký tự).")
     if not verify_mobile_request(payload.session_id, payload.token):
         raise HTTPException(status_code=403, detail="QR đã hết hạn hoặc thuộc buổi học khác.")
-    if db.get_student(sid) is not None:
-        raise HTTPException(status_code=409, detail="MSSV đã có hồ sơ; liên hệ giảng viên để cập nhật.")
-    if db.find_student_by_name(name) is not None:
-        raise HTTPException(status_code=409, detail="Họ tên này đã có hồ sơ đăng ký.")
+    with state_lock:
+        enroll_class_key = active_session.get("class_id") or active_session["class_name"]
+    existing_stu = db.get_student(sid)
+    if existing_stu is not None:
+        if int(existing_stu.get("sample_count") or 0) > 0 or existing_stu.get("profile_status") in {"active", "pending"}:
+            raise HTTPException(
+                status_code=409,
+                detail="MSSV đã có hồ sơ khuôn mặt; giảng viên có thể thêm bạn vào lớp mới trên Dashboard.",
+            )
+        if enroll_class_key not in (existing_stu.get("classes") or []):
+            raise HTTPException(
+                status_code=403,
+                detail="MSSV này thuộc danh sách lớp khác, không thuộc lớp đang mở.",
+            )
+    by_name = db.find_student_by_name(name)
+    if by_name is not None and by_name["student_id"] != sid:
+        raise HTTPException(status_code=409, detail="Họ tên này đã thuộc về một MSSV khác.")
     owner = (payload.session_id, sid, name, payload.token)
     with vision_lock:
         now = time.monotonic()
@@ -748,9 +1188,13 @@ def enroll_student(payload: EnrollRequest):
     with state_lock:
         if not verify_mobile_request(payload.session_id, payload.token):
             raise HTTPException(status_code=403, detail="QR đã hết hạn trong lúc đăng ký.")
-        if db.get_student(sid) is not None:
+        latest_stu = db.get_student(sid)
+        if latest_stu is not None and (
+            int(latest_stu.get("sample_count") or 0) > 0 or latest_stu.get("profile_status") in {"active", "pending"}
+        ):
             raise HTTPException(status_code=409, detail="MSSV vừa được đăng ký; hồ sơ không bị ghi đè.")
-        if db.find_student_by_name(name) is not None:
+        by_name_now = db.find_student_by_name(name)
+        if by_name_now is not None and by_name_now["student_id"] != sid:
             raise HTTPException(status_code=409, detail="Họ tên này vừa được đăng ký; hồ sơ không bị ghi đè.")
         duplicate = _find_registered_face(chosen[0][2])
         if duplicate is not None:
@@ -758,12 +1202,13 @@ def enroll_student(payload: EnrollRequest):
                 status_code=409,
                 detail=f"Khuôn mặt này vừa được đăng ký ({duplicate['student_id']}); hồ sơ không bị ghi đè.",
             )
-        class_name = active_session["class_name"]
-        db.upsert_student(sid, name, class_name, profile_status=status)
+        class_key = active_session.get("class_id") or active_session["class_name"]
+        final_name = latest_stu["full_name"] if latest_stu is not None else name
+        m_source = "import" if latest_stu is not None else "self_enroll"
+        db.upsert_student(sid, final_name, class_key, profile_status=status, member_source=m_source)
         for sharp, _, emb in chosen:
             db.add_embedding(sid, emb, sharp)
         _save_face_enrollment_samples(sid, chosen)
-        # Step zero is the explicitly validated frontal sample used by the dashboard.
         _save_face_preview(sid, chosen[0][1])
 
     msg = (
@@ -785,9 +1230,10 @@ def enroll_student(payload: EnrollRequest):
 def verify_checkin(payload: VerifyCheckinRequest):
     t0 = time.monotonic()
     sid = payload.student_id.strip()
+    is_1to1_mode = bool(sid)
     with state_lock:
         current_session_id = int(active_session["id"])
-        current_class_name = active_session["class_name"]
+        current_class_key = active_session.get("class_id") or active_session["class_name"]
 
     if not verify_mobile_request(payload.session_id, payload.token):
         return {"ok": False, "code": "QR_EXPIRED", "message": "Mã QR đã hết hạn. Vui lòng quét lại."}
@@ -800,8 +1246,15 @@ def verify_checkin(payload: VerifyCheckinRequest):
         return {"ok": False, "code": "NOT_REGISTERED", "message": "MSSV chưa đăng ký khuôn mặt."}
     if student is not None and student.get("profile_status") != "active":
         return {"ok": False, "code": "PROFILE_PENDING", "message": "Hồ sơ đang chờ giảng viên duyệt."}
-    if student is not None and student.get("class_name", "").strip() != current_class_name:
-        return {"ok": False, "code": "WRONG_CLASS", "message": "MSSV không thuộc lớp đang mở."}
+    if student is not None:
+        in_sess = db.is_student_in_session(session_id, sid) if hasattr(db, "is_student_in_session") else None
+        belongs = (
+            in_sess if isinstance(in_sess, bool)
+            else (current_class_key in student["classes"] if isinstance(student.get("classes"), list)
+                  else student.get("class_name", "").strip() == current_class_key)
+        )
+        if not belongs:
+            return {"ok": False, "code": "WRONG_CLASS", "message": "MSSV không thuộc lớp của buổi đang mở."}
     if sid and db.has_checked_in(session_id, sid):
         return {
             "ok": True,
@@ -811,9 +1264,8 @@ def verify_checkin(payload: VerifyCheckinRequest):
     if len(payload.frames) < 3:
         return {"ok": False, "code": "TOO_FEW_FRAMES", "message": "Cần tối thiểu 3 khung hình liên tiếp."}
 
-    gallery = db.load_gallery(only_active=True, class_name=current_class_name)
+    gallery = db.load_gallery(only_active=True, class_name=current_class_key)
 
-    # Kiểm tra từng frame độc lập rồi xét tính nhất quán trên chính tập frame hợp lệ
     frame_records = []
     rejected_multi = 0
     rejected_no_face = 0
@@ -848,9 +1300,7 @@ def verify_checkin(payload: VerifyCheckinRequest):
                 matched, sim = face_engine.verify_1to1(emb, sid, gallery, SFACE_COSINE_THRESHOLD)
                 candidate_sid, candidate_name = (sid, student["full_name"]) if matched else (None, "Unknown")
             else:
-                candidate_sid, candidate_name, sim = face_engine.match_embedding(
-                    emb, gallery
-                )
+                candidate_sid, candidate_name, sim = face_engine.match_embedding(emb, gallery)
                 matched = candidate_sid is not None
             rgb = cv2.cvtColor(enh, cv2.COLOR_BGR2RGB)
             poses = pose_estimator.process(rgb)
@@ -877,7 +1327,6 @@ def verify_checkin(payload: VerifyCheckinRequest):
             code, msg = "NO_FACE", "Không phát hiện khuôn mặt rõ trong khung tròn."
         return {"ok": False, "code": code, "elapsed_ms": elapsed_ms, "message": msg}
 
-    # 1. Tính nhất quán danh tính trên chính các frame hợp lệ (yêu cầu >= 60% frame khớp)
     if not sid:
         votes = {}
         for record in frame_records:
@@ -886,17 +1335,26 @@ def verify_checkin(payload: VerifyCheckinRequest):
         sid, matched_frames = max(votes.items(), key=lambda item: len(item[1]), default=(None, []))
         if not sid or len(matched_frames) / len(frame_records) < 0.6:
             return {"ok": False, "code": "MISMATCH", "matched_frames": f"{len(matched_frames)}/{len(frame_records)}",
-                    "message": "Chưa nhận diện ổn định. Đưa một khuôn mặt vào khung hình rồi thử lại."}
+                    "message": "Chưa nhận diện ổn định. Hãy nhập MSSV để xác minh 1:1 rồi thử lại."}
         second = sorted((len(rows) for key, rows in votes.items() if key != sid), reverse=True)
         if second and len(matched_frames) - second[0] < 2:
-            return {"ok": False, "code": "AMBIGUOUS_FACE", "message": "Khuôn mặt chưa phân biệt rõ với hồ sơ khác. Hãy thử riêng từng người."}
+            return {"ok": False, "code": "AMBIGUOUS_FACE", "message": "Khuôn mặt chưa phân biệt rõ với hồ sơ khác. Hãy nhập MSSV để xác minh 1:1."}
         student = db.get_student(sid)
-        if not student or student.get("profile_status") != "active" or student.get("class_name", "").strip() != current_class_name:
+        in_sess = db.is_student_in_session(session_id, sid) if (student and hasattr(db, "is_student_in_session")) else None
+        belongs = bool(
+            student and (
+                in_sess if isinstance(in_sess, bool)
+                else (current_class_key in student["classes"] if isinstance(student.get("classes"), list)
+                      else student.get("class_name", "").strip() == current_class_key)
+            )
+        )
+        if not student or student.get("profile_status") != "active" or not belongs:
             return {"ok": False, "code": "PROFILE_PENDING", "message": "Không tìm thấy hồ sơ đã duyệt trong lớp này."}
         if db.has_checked_in(session_id, sid):
             return {"ok": True, "already_checked_in": True, "message": f"{student['full_name']} đã điểm danh buổi này rồi."}
     else:
         matched_frames = [r for r in frame_records if r["matched"]]
+
     consistency = len(matched_frames) / len(frame_records)
     mean_sim = sum(r["sim"] for r in frame_records) / len(frame_records)
     best_sim = max(r["sim"] for r in frame_records)
@@ -908,10 +1366,9 @@ def verify_checkin(payload: VerifyCheckinRequest):
             "similarity": round(mean_sim, 3),
             "matched_frames": f"{len(matched_frames)}/{len(frame_records)}",
             "elapsed_ms": elapsed_ms,
-            "message": f"Khuôn mặt không khớp ổn định với {sid} ({len(matched_frames)}/{len(frame_records)} frame, sim={mean_sim:.2f}).",
+            "message": f"Khuôn mặt không khớp ổn định với {sid} ({len(matched_frames)}/{len(frame_records)} frame).",
         }
 
-    # 2. Kiểm tra đường cong CHỚP MẮT THẬT (bỏ hoàn toàn nhánh nghiêng đầu 2D dễ bị lừa bằng ảnh ĐT)
     ears = [r["ear"] for r in matched_frames if r["ear"] is not None]
     yaws = [r["yaw"] for r in matched_frames if r["yaw"] is not None]
     yaw_delta = (max(yaws) - min(yaws)) if len(yaws) >= 2 else 0.0
@@ -928,20 +1385,24 @@ def verify_checkin(payload: VerifyCheckinRequest):
             "elapsed_ms": elapsed_ms,
             "message": (
                 f"Chưa phát hiện chớp mắt thật (EAR {blink_diag['ear_min']}->{blink_diag['ear_max']}, "
-                f"cần nhắm rồi mở mắt rõ 1 lần; ảnh trên điện thoại sẽ bị từ chối)."
+                f"cần nhắm rồi mở mắt rõ 1 lần; ảnh tĩnh sẽ bị từ chối)."
             ),
         }
 
+    checkin_source = "mobile_1to1" if is_1to1_mode else "mobile_1toN"
     with state_lock:
         if not verify_mobile_request(session_id, payload.token):
             return {"ok": False, "code": "QR_EXPIRED", "message": "Buổi học đã thay đổi trong lúc xác minh."}
+        late_limit = float(active_session.get("late_after_min", LATE_AFTER_MINUTES))
         elapsed_min = (time.time() - active_session["started_ts"]) / 60.0
-        att_status = "Di muon" if elapsed_min > LATE_AFTER_MINUTES else "Co mat"
-        db.mark_attendance(session_id, sid, best_sim, att_status, source="mobile_1to1")
+        att_status = "Di muon" if elapsed_min > late_limit else "Co mat"
+        db.mark_attendance(session_id, sid, best_sim, att_status, source=checkin_source)
     return {
         "ok": True,
         "already_checked_in": False,
+        "student_id": sid,
         "status": att_status,
+        "source": checkin_source,
         "similarity": round(mean_sim, 3),
         "matched_frames": f"{len(matched_frames)}/{len(frame_records)}",
         "ear_delta": round(ear_delta, 3),
@@ -962,7 +1423,14 @@ def create_manual_request(payload: ManualRequestPayload):
     with state_lock:
         if not verify_mobile_request(payload.session_id, payload.token):
             raise HTTPException(status_code=403, detail="Buổi học đã thay đổi trong lúc gửi yêu cầu.")
-        if student.get("class_name", "").strip() != active_session["class_name"]:
+        class_key = active_session.get("class_id") or active_session["class_name"]
+        in_sess = db.is_student_in_session(payload.session_id, sid) if hasattr(db, "is_student_in_session") else None
+        belongs = (
+            in_sess if isinstance(in_sess, bool)
+            else (class_key in student["classes"] if isinstance(student.get("classes"), list)
+                  else student.get("class_name", "").strip() == class_key)
+        )
+        if not belongs:
             raise HTTPException(status_code=403, detail="MSSV không thuộc lớp đang mở.")
         session_id = payload.session_id
         if db.has_checked_in(session_id, sid):
@@ -987,9 +1455,10 @@ def get_camera_state():
         sess = dict(active_session)
     if not sess.get("is_open", True):
         raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
+    class_key = sess.get("class_id") or sess["class_name"]
     return {
         "session": sess,
-        "attendance": db.get_session_attendance(sess["id"], sess["class_name"]),
+        "attendance": db.get_session_attendance(sess["id"], class_key),
     }
 
 
@@ -1019,11 +1488,14 @@ def push_camera_observation(payload: CameraObservationPayload):
                 "person_count": payload.person_count,
                 "unknown_count": payload.unknown_count,
                 "facing": payload.facing,
+                "head_down": payload.head_down,
                 "distracted": payload.distracted,
                 "unknown_pose": payload.unknown_pose,
                 "observed_students": payload.observed_students,
             }
         )
+        if payload.presence_deltas and hasattr(db, "accumulate_session_presence"):
+            db.accumulate_session_presence(int(active_session["id"]), payload.presence_deltas)
     return {"ok": True}
 
 
@@ -1035,15 +1507,27 @@ def push_camera_event(payload: CameraEventPayload):
         session_id = active_session["id"]
         if payload.session_id != session_id:
             raise HTTPException(status_code=409, detail="Su kien thuoc buoi hoc cu.")
-        if payload.student_id is not None:
-            student = db.get_student(payload.student_id)
-            if student is None or student.get("class_name", "").strip() != active_session["class_name"]:
-                raise HTTPException(status_code=409, detail="Sinh vien khong thuoc lop dang mo.")
+        class_key = active_session.get("class_id") or active_session["class_name"]
+        clean_sid = payload.student_id.strip() if payload.student_id and payload.student_id.strip() else None
+        if clean_sid is None:
+            # Không đưa Unknown thành danh sách vi phạm của sinh viên
+            return {"ok": True, "ignored_unknown": True}
+        student = db.get_student(clean_sid)
+        in_sess = db.is_student_in_session(session_id, clean_sid) if (student and hasattr(db, "is_student_in_session")) else None
+        belongs = bool(
+            student and (
+                in_sess if isinstance(in_sess, bool)
+                else (class_key in student["classes"] if isinstance(student.get("classes"), list)
+                      else student.get("class_name", "").strip() == class_key)
+            )
+        )
+        if student is None or not belongs:
+            raise HTTPException(status_code=409, detail="Sinh vien khong thuoc lop dang mo.")
         db.log_behavior_event(
             session_id=session_id,
             event_type=payload.event_type,
             duration_sec=payload.duration_sec,
-            student_id=payload.student_id,
+            student_id=clean_sid,
             track_id=payload.track_id,
             event_id=payload.event_id,
         )
@@ -1063,12 +1547,20 @@ def push_camera_checkin(payload: CameraCheckinPayload):
             raise HTTPException(status_code=409, detail="Buổi học đã đóng.")
         if payload.session_id != session_id:
             raise HTTPException(status_code=409, detail="Buoi hoc da thay doi.")
-        if student.get("class_name", "").strip() != active_session["class_name"]:
+        class_key = active_session.get("class_id") or active_session["class_name"]
+        in_sess = db.is_student_in_session(session_id, sid) if hasattr(db, "is_student_in_session") else None
+        belongs = (
+            in_sess if isinstance(in_sess, bool)
+            else (class_key in student["classes"] if isinstance(student.get("classes"), list)
+                  else student.get("class_name", "").strip() == class_key)
+        )
+        if not belongs:
             return {"ok": False, "code": "WRONG_CLASS"}
+        late_limit = float(active_session.get("late_after_min", LATE_AFTER_MINUTES))
         elapsed_min = (time.time() - active_session["started_ts"]) / 60.0
         if db.has_checked_in(session_id, sid):
             return {"ok": True, "already_checked_in": True}
-        att_status = "Di muon" if elapsed_min > LATE_AFTER_MINUTES else "Co mat"
+        att_status = "Di muon" if elapsed_min > late_limit else "Co mat"
         is_new = db.mark_attendance(session_id, sid, payload.similarity, att_status, source="classroom_cam")
     return {"ok": True, "is_new": is_new, "status": att_status}
 
@@ -1079,8 +1571,5 @@ if __name__ == "__main__":
     port = int(os.environ.get("SMART_ROOM_PORT", "8080"))
     print(f"[SMART ROOM SERVER] Dashboard: http://localhost:{port}/dashboard")
     print(f"[SMART ROOM SERVER] Check-in:  http://localhost:{port}/checkin")
-    if not os.environ.get("SMART_ROOM_ADMIN_TOKEN") and not COMMON_API_TOKEN:
-        print(f"[SMART ROOM SERVER] Dashboard login: teacher / {ADMIN_TOKEN}")
-    if not os.environ.get("SMART_ROOM_CAMERA_TOKEN") and not COMMON_API_TOKEN:
-        print(f"[SMART ROOM SERVER] Camera token for SMART_ROOM_CAMERA_TOKEN: {CAMERA_TOKEN}")
+    print(f"[SMART ROOM SERVER] Dashboard login: teacher / {ADMIN_TOKEN}")
     uvicorn.run(app, host="127.0.0.1", port=port)

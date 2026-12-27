@@ -1,13 +1,64 @@
+from contextlib import contextmanager
 import tempfile
 import unittest
+from unittest.mock import patch
 import subprocess
 import sys
 from pathlib import Path
+
+import cv2
+import numpy as np
 
 from evaluation.evaluate_counts import evaluate, markdown
 from evaluation.compare_labels import compare, validate_reannotation
 from evaluation.sample_reannotation import sample_frames
 from evaluation.region import Region
+
+
+class _SyntheticCapture:
+    def __init__(self, frames, fps=2.0):
+        self._frames = list(frames)
+        self._fps = float(fps)
+        self._idx = 0
+
+    def isOpened(self):
+        return True
+
+    def get(self, prop):
+        if prop == cv2.CAP_PROP_FPS:
+            return self._fps
+        return 0.0
+
+    def read(self):
+        if self._idx >= len(self._frames):
+            return False, None
+        frame = self._frames[self._idx].copy()
+        self._idx += 1
+        return True, frame
+
+    def release(self):
+        pass
+
+
+@contextmanager
+def _synthetic_video_fixture(tmp_dir: Path, frame_count: int = 4, fps: float = 2.0):
+    """Create a temporary AVI video if codec is available, otherwise provide deterministic capture."""
+    video_path = Path(tmp_dir) / "synthetic.avi"
+    frames = [np.full((64, 96, 3), 40 + i * 20, dtype=np.uint8) for i in range(frame_count)]
+    writer = cv2.VideoWriter(str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (96, 64))
+    if writer.isOpened():
+        for frame in frames:
+            writer.write(frame)
+        writer.release()
+    probe = cv2.VideoCapture(str(video_path)) if video_path.is_file() else None
+    readable = bool(probe is not None and probe.isOpened() and probe.get(cv2.CAP_PROP_FPS) >= 1.0)
+    if probe is not None:
+        probe.release()
+    if readable:
+        yield video_path
+    else:
+        with patch("evaluation.label_video.cv2.VideoCapture", return_value=_SyntheticCapture(frames, fps)):
+            yield video_path
 
 
 class LabelTests(unittest.TestCase):
@@ -27,16 +78,17 @@ class LabelTests(unittest.TestCase):
         from argparse import Namespace
         from evaluation.label_video import label
         with tempfile.TemporaryDirectory() as tmp:
-            output=Path(tmp)/"labels.csv"
-            args=Namespace(video="outputs/smoke.avi",output=output,session=1,split="test",
-                           lighting=None,distance=None,occlusion=None,posture=None,
-                           region=Region(),target="heads")
-            with self.assertRaises(ValueError):
-                label(args,lambda image,frame:[5,3])
+            output = Path(tmp) / "labels.csv"
+            with _synthetic_video_fixture(Path(tmp)) as video_path:
+                args = Namespace(video=str(video_path), output=output, session=1, split="test",
+                                 lighting=None, distance=None, occlusion=None, posture=None,
+                                 region=Region(), target="heads")
+                with self.assertRaises(ValueError):
+                    label(args, lambda image, frame: [5, 3])
             import csv
             with output.open(encoding="utf8") as stream:
-                rows=list(csv.DictReader(stream))
-            self.assertEqual(rows[-1]["annotation_status"],"incomplete")
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(rows[-1]["annotation_status"], "incomplete")
 
     def test_region_edges_and_mismatched_labels(self):
         region = Region.parse("0.25,0,0.75,1")
@@ -150,10 +202,11 @@ class LabelTests(unittest.TestCase):
             manifest = Path(tmp) / "sample.csv"
             manifest.write_text("frame\n2\n", encoding="utf-8")
             output = Path(tmp) / "repeat.csv"
-            args = Namespace(video="outputs/smoke.avi", output=output, session=1, split="test",
-                             lighting=None, distance=None, occlusion=None, posture=None,
-                             region=Region(), target="heads", frame_list=manifest)
-            self.assertEqual(label(args, lambda image, frame: [3]), 1)
+            with _synthetic_video_fixture(Path(tmp)) as video_path:
+                args = Namespace(video=str(video_path), output=output, session=1, split="test",
+                                 lighting=None, distance=None, occlusion=None, posture=None,
+                                 region=Region(), target="heads", frame_list=manifest)
+                self.assertEqual(label(args, lambda image, frame: [3]), 1)
             with output.open(newline="", encoding="utf-8") as stream:
                 rows = list(csv.DictReader(stream))
             self.assertEqual(rows[0]["frame"], "2")

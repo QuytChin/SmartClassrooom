@@ -253,19 +253,11 @@ class ClassroomLivenessTracker:
 
             is_spoof = False
             spoof_reason = ""
-            if st["bezel_hits"] >= 3 and not st["live_confirmed"]:
+            # Trên camera tổng thể: chỉ cảnh báo heuristic khi viền khung màn hình lặp lại bền vững;
+            # KHÔNG coi việc thiếu chớp mắt là bằng chứng ảnh giả (người ngồi xa/đeo kính dễ thiếu EAR valley).
+            if st["bezel_hits"] >= 4 and not st["live_confirmed"]:
                 is_spoof = True
-                spoof_reason = "GIA MAO: MAN HINH DT"
-            elif (
-                not st["live_confirmed"]
-                and fh >= 80
-                and st["first_pose_t"] is not None
-                and (now - st["first_pose_t"]) >= 4.0
-                and len(st["ears"]) >= 10
-                and (max(st["ears"]) - min(st["ears"])) < 0.022
-            ):
-                is_spoof = True
-                spoof_reason = "NGHI ANH TINH (KHONG CHOP MAT)"
+                spoof_reason = "NGHI MAN HINH / KHUNG ANH"
 
             can_trust_identity = (not is_spoof) and st["live_confirmed"]
 

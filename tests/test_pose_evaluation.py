@@ -1,11 +1,59 @@
+from contextlib import contextmanager
 import csv
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
+
+import cv2
+import numpy as np
 
 from evaluation.evaluate_orientation import evaluate, write_markdown
 from evaluation.label_orientation import label as label_orientation
 from evaluation.region import Region
+
+
+class _SyntheticPoseCapture:
+    def __init__(self, frames, fps=2.0):
+        self._frames = list(frames)
+        self._fps = float(fps)
+        self._idx = 0
+
+    def isOpened(self):
+        return True
+
+    def get(self, prop):
+        return self._fps if prop == cv2.CAP_PROP_FPS else 0.0
+
+    def read(self):
+        if self._idx >= len(self._frames):
+            return False, None
+        frame = self._frames[self._idx].copy()
+        self._idx += 1
+        return True, frame
+
+    def release(self):
+        pass
+
+
+@contextmanager
+def _synthetic_pose_video(tmp_dir: Path, frame_count: int = 4, fps: float = 2.0):
+    video_path = Path(tmp_dir) / "pose_synthetic.avi"
+    frames = [np.full((64, 96, 3), 30 + i * 25, dtype=np.uint8) for i in range(frame_count)]
+    writer = cv2.VideoWriter(str(video_path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (96, 64))
+    if writer.isOpened():
+        for frame in frames:
+            writer.write(frame)
+        writer.release()
+    probe = cv2.VideoCapture(str(video_path)) if video_path.is_file() else None
+    readable = bool(probe is not None and probe.isOpened() and probe.get(cv2.CAP_PROP_FPS) >= 1.0)
+    if probe is not None:
+        probe.release()
+    if readable:
+        yield video_path
+    else:
+        with patch("evaluation.label_orientation.cv2.VideoCapture", return_value=_SyntheticPoseCapture(frames, fps)):
+            yield video_path
 
 FIELDS_GT = ["record_type", "session_id", "split", "frame", "timestamp_seconds",
              "x1", "y1", "x2", "y2", "pose_label", "region", "target",
@@ -109,10 +157,11 @@ class PoseEvaluationTests(unittest.TestCase):
             frames = Path(tmp)/"frames.csv"
             frames.write_text("frame\n2\n", encoding="utf-8")
             output = Path(tmp)/"pose_labels.csv"
-            args = Namespace(video=Path("outputs/smoke.avi"), frame_list=frames,
-                             region=Region(), session=12, split="test", output=output)
-            count = label_orientation(
-                args, lambda image, frame, region: [(10, 10, 40, 40, "board")])
+            with _synthetic_pose_video(Path(tmp)) as video_path:
+                args = Namespace(video=video_path, frame_list=frames,
+                                 region=Region(), session=12, split="test", output=output)
+                count = label_orientation(
+                    args, lambda image, frame, region: [(10, 10, 40, 40, "board")])
             self.assertEqual(count, 1)
             with output.open(newline="", encoding="utf-8") as stream:
                 rows = list(csv.DictReader(stream))

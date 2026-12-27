@@ -8,80 +8,89 @@
     :root { color-scheme: light; --ink:#172b4d; --muted:#64748b; --line:#e2e8f0; --paper:#fff; --canvas:#f3f6fb; --blue:#2563eb; --blue-dark:#1d4ed8; --green:#047857; --amber:#a16207; --red:#b91c1c; --shadow:0 12px 32px rgba(23,43,77,.06); }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--canvas); color:var(--ink); font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
-    button,input { font:inherit; }
-    button:focus-visible,a:focus-visible,input:focus-visible { outline:3px solid #93c5fd; outline-offset:2px; }
+    button,input,select { font:inherit; }
+    button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible { outline:3px solid #93c5fd; outline-offset:2px; }
     .app-shell { max-width:1440px; margin:0 auto; padding:24px clamp(16px,3vw,42px) 48px; }
     .header { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:18px 22px; background:var(--paper); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow); }
     .brand { display:flex; align-items:center; gap:13px; min-width:0; }
     .brand-mark { display:grid; place-items:center; width:46px; height:46px; border-radius:14px; color:#fff; font-weight:800; letter-spacing:-.06em; background:linear-gradient(145deg,#2563eb,#0f766e); }
     .title { color:var(--ink); font-size:20px; line-height:1.15; font-weight:800; letter-spacing:-.03em; }
-    .session-line { display:flex; align-items:center; gap:8px; margin-top:5px; color:var(--muted); font-size:13px; }
+    .session-line { display:flex; align-items:center; gap:8px; margin-top:5px; color:var(--muted); font-size:13px; flex-wrap:wrap; }
     .session-dot { width:8px; height:8px; border-radius:50%; background:#94a3b8; }
     .session-dot.on { background:#10b981; box-shadow:0 0 0 4px #d1fae5; }.session-dot.off { background:#f59e0b; box-shadow:0 0 0 4px #fef3c7; }
     .actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
-    .btn { min-height:38px; padding:8px 13px; border:1px solid transparent; border-radius:10px; font-size:13px; font-weight:700; cursor:pointer; transition:background .15s,border-color .15s,transform .15s; }
+    .btn { min-height:36px; padding:7px 12px; border:1px solid transparent; border-radius:10px; font-size:13px; font-weight:700; cursor:pointer; transition:background .15s,border-color .15s,transform .15s; }
     .btn:hover { transform:translateY(-1px); }
     .btn:disabled { cursor:not-allowed; opacity:.55; transform:none; }
-    .btn-sm { min-height:32px; padding:5px 10px; font-size:12px; }
+    .btn-sm { min-height:30px; padding:4px 9px; font-size:12px; }
     .btn-blue { background:var(--blue); color:#fff; }
     .btn-blue:hover { background:var(--blue-dark); }
     .btn-green { background:#e8f7f0; color:var(--green); border-color:#c8ecdc; }
+    .btn-amber { background:#fff7e6; color:var(--amber); border-color:#fde68a; }
     .btn-red { background:#fff1f2; color:var(--red); border-color:#ffe0e4; }
     .btn-quiet { background:#f8fafc; color:#334155; border-color:var(--line); }
-    .main-nav { display:flex; gap:6px; margin:18px 0; padding:5px; width:max-content; max-width:100%; overflow-x:auto; background:#e9eef6; border-radius:12px; }
-    .main-nav a { padding:8px 12px; color:#475569; border-radius:9px; text-decoration:none; white-space:nowrap; font-size:13px; font-weight:650; }
-    .main-nav a:hover { color:var(--blue-dark); background:#fff; }
-    .connection-status,.action-status { display:none; margin:0 0 14px; padding:11px 14px; border:1px solid #fecaca; border-radius:12px; background:#fff1f2; color:#991b1b; font-size:13px; }
+    .main-nav { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:16px 0; flex-wrap:wrap; }
+    .nav-pills { display:flex; gap:6px; padding:5px; background:#e9eef6; border-radius:12px; overflow-x:auto; }
+    .nav-pills a { padding:7px 12px; color:#475569; border-radius:9px; text-decoration:none; white-space:nowrap; font-size:13px; font-weight:650; }
+    .nav-pills a:hover { color:var(--blue-dark); background:#fff; }
+    .session-switcher { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .select-box,.input-sm { min-height:34px; padding:6px 10px; border:1px solid #cbd5e1; border-radius:9px; background:#fff; color:var(--ink); font-size:12px; }
+    .connection-status,.action-status,.stale-banner { display:none; margin:0 0 14px; padding:11px 14px; border:1px solid #fecaca; border-radius:12px; background:#fff1f2; color:#991b1b; font-size:13px; }
     .action-status { border-color:#a7f3d0; background:#ecfdf5; color:#065f46; }
     .action-status.error { border-color:#fecaca; background:#fff1f2; color:#991b1b; }
+    .stale-banner { border-color:#fed7aa; background:#fff7ed; color:#9a3412; }
+    .session-panel { display:none; margin:0 0 16px; padding:16px 18px; background:var(--paper); border:1px solid #bfdbfe; border-radius:15px; box-shadow:var(--shadow); }
+    .session-panel.open { display:block; }
+    .form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-top:10px; align-items:end; }
+    .field label { display:block; margin-bottom:4px; color:var(--muted); font-size:11px; font-weight:700; }
+    .field input,.field select { width:100%; min-height:36px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:9px; font-size:13px; }
     .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
     .kpi { position:relative; min-height:112px; padding:17px 18px; background:var(--paper); border:1px solid var(--line); border-radius:15px; box-shadow:var(--shadow); overflow:hidden; }
-    .kpi::after { content:""; position:absolute; right:-18px; bottom:-27px; width:76px; height:76px; border-radius:50%; background:#eff6ff; }
-    .kpi:nth-child(2)::after { background:#ecfdf5; }.kpi:nth-child(3)::after { background:#f0fdfa; }.kpi:nth-child(4)::after { background:#fff7ed; }
     .kpi-label { color:var(--muted); font-size:12px; font-weight:650; }
     .kpi-val { position:relative; z-index:1; margin-top:7px; color:var(--ink); font-size:27px; line-height:1.1; font-weight:800; letter-spacing:-.04em; }
     .kpi-progress { position:relative; z-index:1; height:6px; margin-top:12px; overflow:hidden; border-radius:999px; background:#e8edf5; }
     .kpi-progress span { display:block; width:0; height:100%; border-radius:inherit; background:linear-gradient(90deg,#2563eb,#0f9f78); transition:width .25s ease; }
-    .kpi-foot { position:relative; z-index:1; margin-top:5px; color:var(--muted); font-size:10px; }
-    .grid { display:grid; grid-template-columns:minmax(270px,350px) minmax(0,1fr); gap:16px; align-items:start; }
+    .kpi-foot { position:relative; z-index:1; margin-top:5px; color:var(--muted); font-size:11px; }
+    .grid { display:grid; grid-template-columns:minmax(270px,340px) minmax(0,1fr); gap:16px; align-items:start; }
     .grid > *, .side-column { min-width:0; }
     .card { margin-bottom:16px; padding:18px; background:var(--paper); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow); scroll-margin-top:16px; }
-    .card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px; }
-    .search-input { width:min(240px,42%); min-height:36px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:9px; background:#fff; color:var(--ink); font-size:12px; }
-    .search-input:focus { border-color:var(--blue); outline:3px solid #dbeafe; }
-    .card h3 { margin:0; color:var(--ink); font-size:15px; line-height:1.3; font-weight:750; letter-spacing:-.01em; }
+    .card-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
+    .search-input { width:min(240px,100%); min-height:34px; padding:6px 10px; border:1px solid #cbd5e1; border-radius:9px; background:#fff; color:var(--ink); font-size:12px; }
+    .card h3 { margin:0; color:var(--ink); font-size:15px; line-height:1.3; font-weight:750; }
     .card-hint { margin-top:4px; color:var(--muted); font-size:12px; }
     .qr-card { text-align:center; }
     .qr-card .card-head { text-align:left; }
-    .qr-box { width:min(100%,256px); margin:0 auto 12px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:14px; }
+    .qr-box { width:min(100%,248px); margin:0 auto 12px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:14px; }
     .qr-box img { display:block; width:100%; height:auto; aspect-ratio:1; image-rendering:pixelated; }
     .qr-instruction { margin:0 auto 12px; color:#334155; font-size:13px; font-weight:650; }
     .url-settings { margin-top:14px; text-align:left; border-top:1px solid var(--line); padding-top:12px; }
     .url-settings summary { color:#475569; cursor:pointer; font-size:12px; font-weight:650; }
     .url-row { display:flex; gap:7px; margin-top:10px; }
-    .url-input { min-width:0; flex:1; padding:9px 11px; border:1px solid #cbd5e1; border-radius:9px; background:#fff; color:var(--ink); font-size:12px; }
+    .url-input { min-width:0; flex:1; padding:8px 10px; border:1px solid #cbd5e1; border-radius:9px; background:#fff; color:var(--ink); font-size:12px; }
     .warn-box { display:none; margin:0 0 12px; padding:10px 12px; border:1px solid #fed7aa; border-radius:10px; background:#fff7ed; color:#9a3412; text-align:left; font-size:12px; }
     .muted { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
     #checkinLink { display:block; min-width:0; max-width:100%; margin-top:10px; padding:8px 10px; border-radius:9px; background:#f8fafc; text-align:left; font-size:11px; overflow-wrap:anywhere; word-break:break-word; }
-    .badge { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:999px; font-size:11px; line-height:1.3; font-weight:700; white-space:nowrap; }
-    .badge-ok { background:#e8f7f0; color:#047857; }.badge-warn { background:#fff7e6; color:#a16207; }.badge-err { background:#fff1f2; color:#b91c1c; }
+    .badge { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11px; line-height:1.3; font-weight:700; white-space:nowrap; }
+    .badge-ok { background:#e8f7f0; color:#047857; }.badge-warn { background:#fff7e6; color:#a16207; }.badge-err { background:#fff1f2; color:#b91c1c; }.badge-neutral { background:#f1f5f9; color:#475569; }
     .camera-summary { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
     .camera-stat { min-width:0; padding:10px; background:#f8fafc; border:1px solid #edf1f6; border-radius:10px; }
     .camera-stat strong { display:block; margin-top:3px; color:var(--ink); font-size:13px; }
     .card-note { margin-top:12px; padding:10px 11px; border-radius:10px; background:#f8fafc; color:#475569; font-size:11px; }
     .table-wrap { width:100%; overflow-x:auto; border:1px solid var(--line); border-radius:11px; }
     table { width:100%; border-collapse:collapse; font-size:12px; }
-    th,td { min-width:80px; padding:10px 11px; border-bottom:1px solid #edf1f6; text-align:left; vertical-align:middle; }
+    th,td { min-width:70px; padding:9px 11px; border-bottom:1px solid #edf1f6; text-align:left; vertical-align:middle; }
     th { color:#64748b; background:#f8fafc; font-size:11px; font-weight:750; white-space:nowrap; }
     tbody tr:last-child td { border-bottom:0; }
     tbody tr:hover { background:#fbfdff; }
-    .thumb { width:38px; height:38px; border-radius:10px; object-fit:cover; border:1px solid var(--line); }
-    .req-item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid #edf1f6; }
+    .thumb { width:36px; height:36px; border-radius:9px; object-fit:cover; border:1px solid var(--line); }
+    .req-item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #edf1f6; }
     .req-item:last-child { border-bottom:0; }
-    .empty-state { padding:20px 12px; text-align:center; color:var(--muted); }
-    @media (max-width:980px) { .header { align-items:flex-start; flex-direction:column; }.actions { justify-content:flex-start; }.grid { grid-template-columns:minmax(0,1fr); }.side-column { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; }.qr-card { grid-row:span 2; } }
-    @media (max-width:680px) { .app-shell { padding:12px 12px 32px; }.header { padding:15px; border-radius:14px; }.title { font-size:18px; }.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }.actions .btn { width:100%; }.main-nav { width:100%; }.kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }.kpi { min-height:92px; padding:13px; }.kpi-val { font-size:23px; }.side-column { display:block; }.card { padding:14px; border-radius:13px; }.card-head { flex-wrap:wrap; }.search-input { width:100%; }.qr-box { width:min(100%,220px); } }
-    @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition:none!important; } }
+    .empty-state { padding:18px 12px; text-align:center; color:var(--muted); }
+    .toolbar-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+    details.log-collapse { margin-top:12px; }
+    details.log-collapse summary { cursor:pointer; color:#475569; font-size:12px; font-weight:650; padding:6px 0; }
+    @media (max-width:980px) { .header { align-items:flex-start; flex-direction:column; }.actions { justify-content:flex-start; }.grid { grid-template-columns:minmax(0,1fr); } }
+    @media (max-width:680px) { .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   </style>
 </head>
 <body>
@@ -90,57 +99,114 @@
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">SR</div>
       <div>
-      <div class="title">SMART ROOM — Dashboard Giảng Viên</div>
-      <div class="session-line"><span class="session-dot" id="sessionDot" aria-hidden="true"></span><span id="sessionInfo">Đang tải thông tin buổi học...</span></div>
+        <div class="title">SMART ROOM — Dashboard Giảng Viên</div>
+        <div class="session-line"><span class="session-dot" id="sessionDot" aria-hidden="true"></span><span id="sessionInfo">Đang tải thông tin buổi học...</span></div>
       </div>
     </div>
     <div class="actions">
-      <button class="btn btn-blue" onclick="openCheckinKiosk()">Mở trang Check-in Kiosk</button>
-      <button class="btn btn-green" onclick="window.location='/api/export'">Xuất CSV</button>
-      <button class="btn btn-green" onclick="window.location='/api/export/summary.json'">Xuất JSON tổng hợp</button>
-      <button class="btn btn-red" onclick="closeSession()">Đóng buổi</button>
-      <button class="btn btn-blue" onclick="openNewSession()">Mở buổi mới</button>
+      <button class="btn btn-blue" onclick="openCheckinKiosk()">Mở Kiosk Check-in</button>
+      <button class="btn btn-green" onclick="exportSessionCsv()">Xuất CSV đầy đủ</button>
+      <button class="btn btn-green" onclick="window.location='/api/export/summary.json'">Xuất JSON</button>
+      <button class="btn btn-red" id="btnCloseSession" onclick="closeSession()">Đóng buổi &amp; Chốt vắng</button>
+      <button class="btn btn-blue" onclick="toggleSessionPanel()">Mở buổi mới / Chọn lớp</button>
     </div>
   </div>
 
-  <nav class="main-nav" aria-label="Điều hướng dashboard">
-    <a href="#overview">Tổng quan</a>
-    <a href="#attendance">Điểm danh</a>
-    <a href="#students">Hồ sơ sinh viên</a>
-    <a href="#observations">Quan sát lớp</a>
-  </nav>
+  <div class="main-nav">
+    <nav class="nav-pills" aria-label="Điều hướng dashboard">
+      <a href="#overview">Tổng quan</a>
+      <a href="#attendance">Điểm danh &amp; Vắng</a>
+      <a href="#students">Hồ sơ &amp; Import CSV</a>
+      <a href="#observations">Quan sát hành vi</a>
+      <a href="#class-report">Báo cáo lớp</a>
+    </nav>
+    <div class="session-switcher">
+      <span class="muted">Kịch bản:</span>
+      <select class="select-box" id="activityModeSelect" aria-label="Kịch bản tiết học" onchange="changeActivityMode()">
+        <option value="lecture">Nghe giảng</option>
+        <option value="seatwork">Làm bài / Ghi chép</option>
+        <option value="discussion">Thảo luận nhóm</option>
+      </select>
+      <span class="muted">Buổi học:</span>
+      <select class="select-box" id="sessionSelect" aria-label="Chọn buổi học"></select>
+      <button class="btn btn-quiet btn-sm" onclick="switchSelectedSession()">Xem buổi</button>
+    </div>
+  </div>
 
   <div class="connection-status" id="dashboardStatus" role="status" aria-live="polite"></div>
   <div class="action-status" id="dashboardActionStatus" role="status" aria-live="polite"></div>
+  <div class="stale-banner" id="staleSessionBanner">
+    <strong>Cảnh báo buổi cũ:</strong> Buổi học hiện tại được mở từ ngày trước. Hãy bấm <strong>Đóng buổi &amp; Chốt vắng</strong> rồi mở buổi mới cho ca hôm nay để không trộn dữ liệu.
+  </div>
+  <div class="stale-banner" id="scenarioAlertBanner" style="border-color:#fca5a5;background:#fef2f2;color:#991b1b;"></div>
+
+  <!-- Khung mở buổi mới / tạo lớp -->
+  <section class="session-panel" id="newSessionPanel" aria-label="Mở buổi học mới">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong>Mở buổi học mới (tự động đóng buổi đang mở nếu có)</strong>
+      <button class="btn btn-quiet btn-sm" onclick="toggleSessionPanel()">Đóng khung</button>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="openClassId">Mã lớp (VD: XLAS_2026)</label>
+        <input id="openClassId" list="classListOptions" placeholder="XLAS_2026" />
+        <datalist id="classListOptions"></datalist>
+      </div>
+      <div class="field">
+        <label for="openClassName">Tên hiển thị lớp</label>
+        <input id="openClassName" placeholder="Xử lý ảnh số - Nhóm 1" />
+      </div>
+      <div class="field">
+        <label for="openRoom">Phòng học</label>
+        <input id="openRoom" placeholder="A5-302" />
+      </div>
+      <div class="field">
+        <label for="openLateMin">Đi muộn sau (phút)</label>
+        <input id="openLateMin" type="number" min="0" max="240" value="15" />
+      </div>
+      <div class="field">
+        <label for="openSchedEnd">Giờ kết thúc dự kiến (tùy chọn)</label>
+        <input id="openSchedEnd" placeholder="09:30" />
+      </div>
+      <div class="field">
+        <button class="btn btn-blue" style="width:100%;" onclick="openNewSession()">Xác nhận mở buổi</button>
+      </div>
+    </div>
+  </section>
 
   <section class="kpis" id="overview" aria-label="Tổng quan buổi học">
-    <div class="kpi"><div class="kpi-label">Đã Check-in (1:1)</div><div class="kpi-val" id="kpiChecked">0/0</div><div class="kpi-progress" id="attendanceProgressTrack" role="progressbar" aria-label="Tỷ lệ điểm danh" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="attendanceProgress"></span></div><div class="kpi-foot" id="attendancePercent">Chưa có hồ sơ</div></div>
-    <div class="kpi"><div class="kpi-label">Số đầu phát hiện</div><div class="kpi-val" id="kpiHead">0</div></div>
-    <div class="kpi"><div class="kpi-label">Số người phát hiện</div><div class="kpi-val" id="kpiPerson">0</div></div>
-    <div class="kpi"><div class="kpi-label">Trạng thái Camera lớp</div><div class="kpi-val" id="kpiCam" style="font-size:15px;margin-top:10px;">Offline</div></div>
+    <div class="kpi">
+      <div class="kpi-label">Điểm danh buổi này</div>
+      <div class="kpi-val" id="kpiChecked">0/0</div>
+      <div class="kpi-progress" id="attendanceProgressTrack" role="progressbar" aria-label="Tỷ lệ điểm danh" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="attendanceProgress"></span></div>
+      <div class="kpi-foot" id="attendancePercent">Chưa có hồ sơ</div>
+    </div>
+    <div class="kpi"><div class="kpi-label">Số đầu phát hiện (Cam lớp)</div><div class="kpi-val" id="kpiHead">0</div><div class="kpi-foot">YOLO26n Head</div></div>
+    <div class="kpi"><div class="kpi-label">Số người phát hiện (Cam lớp)</div><div class="kpi-val" id="kpiPerson">0</div><div class="kpi-foot">YOLO26n Person</div></div>
+    <div class="kpi"><div class="kpi-label">Trạng thái Camera lớp</div><div class="kpi-val" id="kpiCam" style="font-size:15px;margin-top:10px;">Offline</div><div class="kpi-foot" id="kpiAbsenceSummary"></div></div>
   </section>
 
   <div class="grid">
     <aside class="side-column" aria-label="Công cụ buổi học">
       <div class="card qr-card">
-        <div class="card-head"><div><h3>Mã điểm danh</h3><div class="card-hint">QR tự đổi sau mỗi 5 phút</div></div><span class="badge badge-ok" id="qrStateBadge">Đang tải</span></div>
+        <div class="card-head"><div><h3>Mã điểm danh</h3><div class="card-hint">QR gắn đúng buổi &amp; tự xoay mỗi 5 phút</div></div><span class="badge badge-ok" id="qrStateBadge">Đang tải</span></div>
         <div class="warn-box" id="localhostWarn">
-          Cảnh báo: Mã QR đang trỏ về <strong>localhost</strong> nên điện thoại không mở được. Hãy chạy Cloudflare Tunnel rồi nhập địa chỉ HTTPS trong mục cài đặt bên dưới.
+          Cảnh báo: Mã QR đang trỏ về <strong>localhost</strong> nên điện thoại không mở được. Hãy chạy Cloudflare Tunnel rồi nhập địa chỉ HTTPS bên dưới.
         </div>
         <div class="qr-box"><img id="qrImg" src="/api/qr" alt="QR Check-in" /></div>
-        <p class="qr-instruction">Học sinh dùng camera điện thoại để quét mã</p>
+        <p class="qr-instruction">Sinh viên dùng điện thoại quét mã để đăng ký / điểm danh</p>
         <div class="muted" id="checkinLink"></div>
         <details class="url-settings">
-          <summary>Cài đặt địa chỉ QR</summary>
+          <summary>Cài đặt địa chỉ HTTPS cho QR</summary>
           <div class="url-row">
-            <input class="url-input" id="publicUrlInput" placeholder="Dán link HTTPS (VD: https://xxx.trycloudflare.com)" aria-label="Địa chỉ HTTPS dùng cho QR" />
+            <input class="url-input" id="publicUrlInput" placeholder="https://xxx.trycloudflare.com" aria-label="Địa chỉ HTTPS dùng cho QR" />
             <button class="btn btn-blue btn-sm" onclick="savePublicUrl()">Lưu</button>
           </div>
         </details>
       </div>
 
       <div class="card">
-        <div class="card-head"><div><h3>Yêu cầu cần xem</h3><div class="card-hint">Giảng viên duyệt thủ công</div></div></div>
+        <div class="card-head"><div><h3>Yêu cầu duyệt thủ công</h3><div class="card-hint">Sinh viên gửi khi camera lỗi</div></div></div>
         <div id="manualList" class="muted">Không có yêu cầu nào.</div>
       </div>
 
@@ -148,35 +214,91 @@
         <div class="card-head"><div><h3>Camera lớp</h3><div class="card-hint">Trạng thái và hiệu năng xử lý</div></div></div>
         <div id="cameraModelInfo" class="muted">Chưa nhận dữ liệu camera.</div>
         <div class="camera-summary">
-          <div class="camera-stat"><span class="muted">Model / camera</span><strong id="cameraPerformanceInfo">Đang chờ dữ liệu</strong></div>
+          <div class="camera-stat"><span class="muted">Model / FPS</span><strong id="cameraPerformanceInfo">Đang chờ dữ liệu</strong></div>
           <div class="camera-stat"><span class="muted">Tài nguyên</span><strong id="cameraResourceInfo">Đang chờ dữ liệu</strong></div>
         </div>
-        <p class="card-note">Hướng đầu là quan sát hình ảnh; không tự kết luận mức độ tập trung.</p>
+        <p class="card-note">Hướng đầu/mắt là quan sát hình ảnh; không tự kết luận mức độ tập trung hay trừ điểm.</p>
       </div>
     </aside>
 
     <div>
       <section class="card" id="attendance">
-        <div class="card-head"><div><h3>Điểm danh chính thức</h3><div class="card-hint">Danh sách check-in trong buổi học này</div></div></div>
+        <div class="card-head">
+          <div>
+            <h3>Danh sách điểm danh buổi học</h3>
+            <div class="card-hint">Đầy đủ thành viên buổi học: Có mặt, Đi muộn, Chưa điểm danh (đang mở), Vắng / Có phép (khi đóng)</div>
+          </div>
+        </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Giờ</th><th>Trạng thái</th><th>Nguồn</th></tr></thead>
+          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Giờ check-in</th><th>Trạng thái</th><th>Có mặt (Cam)</th><th>Làm riêng</th><th>Tập trung</th><th>Cảnh báo / Ghi chú</th><th>Thao tác</th></tr></thead>
           <tbody id="attBody"></tbody>
         </table></div>
       </section>
 
       <section class="card" id="students">
-        <div class="card-head"><div><h3>Hồ sơ sinh viên</h3><div class="card-hint">Duyệt hồ sơ trước khi cho phép điểm danh</div></div><input class="search-input" id="studentSearch" type="search" placeholder="Tìm theo MSSV hoặc họ tên" aria-label="Tìm hồ sơ sinh viên" /></div>
+        <div class="card-head">
+          <div>
+            <h3>Hồ sơ sinh viên của lớp đang chọn</h3>
+            <div class="card-hint">Một hồ sơ khuôn mặt dùng chung cho nhiều lớp. "Gỡ khỏi lớp" không xóa hồ sơ ở lớp khác.</div>
+          </div>
+          <input class="search-input" id="studentSearch" type="search" placeholder="Tìm theo MSSV hoặc họ tên" aria-label="Tìm hồ sơ sinh viên" />
+        </div>
+        <div class="toolbar-row">
+          <select class="select-box" id="existingStudentSelect" aria-label="Thêm sinh viên đã có hồ sơ vào lớp này">
+            <option value="">-- Chọn sinh viên từ lớp khác để thêm vào lớp này --</option>
+          </select>
+          <button class="btn btn-quiet btn-sm" onclick="addExistingStudentToClass()">+ Thêm vào lớp hiện tại</button>
+          <button class="btn btn-blue btn-sm" onclick="toggleImportPanel()">Import danh sách lớp (CSV)</button>
+        </div>
+        <div id="importPanel" style="display:none;margin-bottom:12px;padding:12px;border:1px solid #bfdbfe;border-radius:11px;background:#f8fafc;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong>Import danh sách sinh viên theo lớp (định dạng: <code>MSSV, Họ tên</code>)</strong>
+            <input type="file" id="csvFileInput" accept=".csv,.tsv,.txt" onchange="loadCsvFileIntoBox(event)" />
+          </div>
+          <textarea id="csvPasteBox" rows="4" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font:12px/1.4 monospace;" placeholder="mssv,ho_ten&#10;24110001,Nguyễn Văn An&#10;24110002,Trần Thị Bình"></textarea>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+            <button class="btn btn-blue btn-sm" onclick="submitImportRoster()">Xác nhận import vào lớp hiện tại</button>
+            <button class="btn btn-quiet btn-sm" onclick="toggleImportPanel()">Đóng</button>
+            <span class="muted">Sinh viên mới sẽ ở trạng thái "Chưa đăng ký mặt" và chỉ được tự đăng ký khi MSSV có trong danh sách lớp.</span>
+          </div>
+        </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Ảnh khuôn mặt nhìn thẳng</th><th>MSSV</th><th>Họ tên</th><th>Số mẫu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+          <thead><tr><th>Ảnh mẫu</th><th>MSSV</th><th>Họ tên</th><th>Các lớp tham gia</th><th>Số mẫu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
           <tbody id="stuBody"></tbody>
         </table></div>
       </section>
 
       <section class="card" id="observations">
-        <div class="card-head"><div><h3>Quan sát lớp</h3><div class="card-hint">Sự kiện từ camera, tách biệt với điểm danh</div></div></div>
+        <div class="card-head">
+          <div>
+            <h3>Quan sát hành vi trong buổi (Tổng hợp theo sinh viên)</h3>
+            <div class="card-hint">Gom theo từng đợt (episode) của sinh viên đã xác nhận danh tính; không spam Unknown hay cúi đầu ngắn</div>
+          </div>
+        </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Thời điểm</th><th>Sinh viên</th><th>Sự kiện quan sát</th><th>Thời gian quan sát khi chạm ngưỡng</th></tr></thead>
-          <tbody id="evtBody"></tbody>
+          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Số đợt ghi nhận</th><th>Tổng thời gian quan sát</th><th>Quan sát gần nhất</th><th>Thời điểm gần nhất</th></tr></thead>
+          <tbody id="behaviorSummaryBody"></tbody>
+        </table></div>
+        <details class="log-collapse">
+          <summary>Xem nhật ký từng đợt (episode) chi tiết trong buổi này</summary>
+          <div class="table-wrap" style="margin-top:8px;"><table>
+            <thead><tr><th>Ngày &amp; Giờ</th><th>Sinh viên</th><th>Nhãn quan sát</th><th>Thời lượng đợt</th></tr></thead>
+            <tbody id="evtBody"></tbody>
+          </table></div>
+        </details>
+      </section>
+
+      <section class="card" id="class-report">
+        <div class="card-head">
+          <div>
+            <h3>Báo cáo tổng hợp theo lớp (xuyên suốt các buổi)</h3>
+            <div class="card-hint">Tổng hợp chuyên cần, thời gian có mặt thực tế, thời gian làm việc riêng và tỷ lệ tập trung tham khảo của cả lớp</div>
+          </div>
+          <button class="btn btn-green btn-sm" onclick="exportClassReportCsv()">Xuất báo cáo lớp (CSV)</button>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>MSSV</th><th>Họ tên</th><th>Số buổi</th><th>Có mặt</th><th>Muộn</th><th>Vắng</th><th>Có phép</th><th>Chuyên cần</th><th>Có mặt (Cam)</th><th>Làm riêng</th><th>Tập trung</th></tr></thead>
+          <tbody id="classReportBody"></tbody>
         </table></div>
       </section>
     </div>
@@ -184,6 +306,88 @@
   </main>
 
   <script>
+    let currentSessionId = 0;
+    let currentClassId = "";
+    let cachedClasses = [];
+    let lastQrRefresh = 0;
+    let urlInitialized = false;
+    let dashboardRefreshInProgress = false;
+    let actionStatusTimeout = null;
+
+    function toggleSessionPanel() {
+      const panel = document.getElementById("newSessionPanel");
+      panel.classList.toggle("open");
+      if (panel.classList.contains("open") && !document.getElementById("openClassId").value) {
+        document.getElementById("openClassId").value = currentClassId || "XLAS_2026";
+      }
+    }
+
+    function exportSessionCsv() {
+      window.location = currentSessionId ? `/api/export?session_id=${currentSessionId}` : "/api/export";
+    }
+
+    function exportClassReportCsv() {
+      if (!currentClassId) return;
+      window.location = `/api/classes/${encodeURIComponent(currentClassId)}/export`;
+    }
+
+    function toggleImportPanel() {
+      const panel = document.getElementById("importPanel");
+      panel.style.display = panel.style.display === "none" ? "block" : "none";
+    }
+
+    async function loadCsvFileIntoBox(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      document.getElementById("csvPasteBox").value = text;
+    }
+
+    async function submitImportRoster() {
+      const csvText = document.getElementById("csvPasteBox").value.trim();
+      if (!csvText || !currentClassId) {
+        setActionStatus("Hãy chọn file CSV hoặc dán danh sách MSSV, Họ tên trước.", "error");
+        return;
+      }
+      const ok = await performDashboardAction(
+        `/api/classes/${encodeURIComponent(currentClassId)}/import-csv`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ csv_text: csvText, class_name: currentClassId }),
+        },
+        `Đã import danh sách sinh viên vào lớp ${currentClassId}.`,
+        "Không import được danh sách CSV",
+      );
+      if (ok) {
+        document.getElementById("csvPasteBox").value = "";
+        document.getElementById("importPanel").style.display = "none";
+        refreshDashboard();
+      }
+    }
+
+    async function changeActivityMode() {
+      const mode = document.getElementById("activityModeSelect").value;
+      const ok = await performDashboardAction(
+        "/api/session/mode",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ activity_mode: mode }),
+        },
+        `Đã chuyển kịch bản tiết học sang: ${mode}.`,
+        "Không đổi được kịch bản tiết học",
+      );
+      if (ok) refreshDashboard();
+    }
+
+    function formatDuration(sec) {
+      const v = Math.max(0, Number(sec || 0));
+      if (v <= 0) return "--";
+      if (v < 60) return `${v.toFixed(0)}s`;
+      return `${(v / 60).toFixed(1)}p`;
+    }
+
     async function openCheckinKiosk() {
       const kiosk = window.open("about:blank", "_blank");
       if (!kiosk) {
@@ -205,10 +409,6 @@
         setActionStatus(error.message, "error");
       }
     }
-    let lastQrRefresh = 0;
-    let urlInitialized = false;
-    let dashboardRefreshInProgress = false;
-    let actionStatusTimeout = null;
 
     function setDashboardStatus(message = "") {
       const status = document.getElementById("dashboardStatus");
@@ -225,7 +425,7 @@
       actionStatusTimeout = setTimeout(() => {
         status.style.display = "none";
         actionStatusTimeout = null;
-      }, kind === "error" ? 8000 : 3500);
+      }, kind === "error" ? 8000 : 3800);
     }
 
     async function performDashboardAction(url, options, successMessage, failureMessage) {
@@ -248,6 +448,13 @@
       return String(value ?? "").replace(/[&<>\"']/g, (char) => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
       })[char]);
+    }
+
+    function statusBadgeHtml(status) {
+      if (status === "Co mat" || status === "Co mat (Thu cong)") return `<span class="badge badge-ok">${esc(status)}</span>`;
+      if (status === "Di muon" || status === "Co phep") return `<span class="badge badge-warn">${esc(status)}</span>`;
+      if (status === "Vang") return `<span class="badge badge-err">Vắng</span>`;
+      return `<span class="badge badge-neutral">Chưa điểm danh</span>`;
     }
 
     async function savePublicUrl() {
@@ -286,14 +493,100 @@
       refreshDashboard();
     }
 
+    async function removeStudentFromClass(sid) {
+      if (!currentClassId) return;
+      if (!confirm(`Gỡ sinh viên ${sid} khỏi lớp ${currentClassId}? (Hồ sơ khuôn mặt và các lớp khác vẫn giữ nguyên)`)) return;
+      const removed = await performDashboardAction(
+        `/api/classes/${encodeURIComponent(currentClassId)}/members/${encodeURIComponent(sid)}`,
+        { method: "DELETE" },
+        `Đã gỡ ${sid} khỏi lớp ${currentClassId}.`,
+        "Không gỡ được sinh viên khỏi lớp",
+      );
+      if (removed) refreshDashboard();
+    }
+
+    async function addExistingStudentToClass() {
+      const sel = document.getElementById("existingStudentSelect");
+      const sid = sel.value.trim();
+      if (!sid || !currentClassId) {
+        setActionStatus("Hãy chọn một sinh viên trong danh sách trước.", "error");
+        return;
+      }
+      const ok = await performDashboardAction(
+        `/api/classes/${encodeURIComponent(currentClassId)}/members`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ student_id: sid }),
+        },
+        `Đã thêm ${sid} vào lớp ${currentClassId}.`,
+        "Không thêm được sinh viên vào lớp",
+      );
+      if (ok) {
+        sel.value = "";
+        refreshDashboard();
+      }
+    }
+
     async function deleteStudent(sid) {
-      if (!confirm(`Xóa hoàn toàn hồ sơ khuôn mặt của ${sid}?`)) return;
-      const deleted = await performDashboardAction(
+      if (!confirm(`Xóa hoàn toàn hồ sơ khuôn mặt và dữ liệu của ${sid} khỏi toàn hệ thống?`)) return;
+      let deleted = await performDashboardAction(
         `/api/students/${encodeURIComponent(sid)}`, { method: "DELETE" },
         "Đã xóa hồ sơ khuôn mặt.", "Không xóa được hồ sơ",
       );
-      if (!deleted) return;
-      refreshDashboard();
+      if (!deleted) {
+        const forceConfirm = confirm(
+          `Sinh viên ${sid} đang có lịch sử điểm danh hoặc thuộc nhiều lớp.\n` +
+          `Bấm Cancel nếu bạn chỉ muốn dùng nút "Gỡ khỏi lớp".\n` +
+          `Bấm OK nếu chắc chắn muốn XÓA VĨNH VIỄN toàn hệ thống.`
+        );
+        if (forceConfirm) {
+          deleted = await performDashboardAction(
+            `/api/students/${encodeURIComponent(sid)}?force=true`, { method: "DELETE" },
+            "Đã xóa vĩnh viễn hồ sơ trên toàn hệ thống.", "Xóa hồ sơ thất bại",
+          );
+        }
+      }
+      if (deleted) refreshDashboard();
+    }
+
+    async function toggleExcuseAbsence(sid, makeExcused) {
+      let note = "";
+      if (makeExcused) {
+        const input = prompt(`Nhập lý do nghỉ có phép cho ${sid}:`, "Xin phép giảng viên");
+        if (input === null) return;
+        note = input.trim() || "Xin phép giảng viên";
+      }
+      const ok = await performDashboardAction(
+        `/api/session/${currentSessionId}/excuse`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ student_id: sid, excused: makeExcused, note }),
+        },
+        makeExcused ? `Đã ghi nhận nghỉ có phép cho ${sid}.` : `Đã hủy trạng thái có phép của ${sid}.`,
+        "Không cập nhật được trạng thái phép",
+      );
+      if (ok) refreshDashboard();
+    }
+
+    async function switchSelectedSession() {
+      const targetId = Number(document.getElementById("sessionSelect").value || 0);
+      if (!targetId || targetId === currentSessionId) return;
+      const ok = await performDashboardAction(
+        "/api/session/select",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: targetId }),
+        },
+        `Đã chuyển sang xem buổi #${targetId}.`,
+        "Không chuyển được buổi học",
+      );
+      if (ok) {
+        lastQrRefresh = 0;
+        refreshDashboard();
+      }
     }
 
     async function refreshDashboard() {
@@ -308,11 +601,51 @@
         });
         if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
         const d = await response.json();
+        currentSessionId = Number(d.session.id);
+        currentClassId = d.session.class_id || d.session.class_name;
+        cachedClasses = d.classes || [];
+
+        const roomPart = d.session.room ? ` | Phòng: ${d.session.room}` : "";
         document.getElementById("sessionInfo").textContent =
-          `Phiên #${d.session.id} | Lớp: ${d.session.class_name} | ${d.session.is_open ? "Đang mở" : "Đã đóng"} | Bắt đầu: ${d.session.started_at}`;
+          `Phiên #${d.session.id} | Lớp: ${currentClassId}${roomPart} | ${d.session.is_open ? "Đang mở" : "Đã đóng"} | Bắt đầu: ${d.session.started_at} (Muộn > ${d.session.late_after_min ?? 15}p)`;
         const sessionOpen = Boolean(d.session.is_open);
         document.getElementById("sessionDot").classList.toggle("on", sessionOpen);
         document.getElementById("sessionDot").classList.toggle("off", !sessionOpen);
+        document.getElementById("btnCloseSession").disabled = !sessionOpen;
+        document.getElementById("staleSessionBanner").style.display = d.stale_open_session ? "block" : "none";
+
+        const modeSel = document.getElementById("activityModeSelect");
+        if (document.activeElement !== modeSel && d.session.activity_mode) {
+          modeSel.value = d.session.activity_mode;
+        }
+        const alertBanner = document.getElementById("scenarioAlertBanner");
+        const alerts = d.scenario_alerts || [];
+        if (alerts.length > 0) {
+          const msgItems = alerts.slice(0, 5).map((a) => {
+            const label = a.flag === "CHECKIN_KHONG_HIEN_DIEN_CAM"
+              ? "đã check-in nhưng chưa thấy trên cam lớp"
+              : "thấy trên cam lớp nhưng chưa check-in";
+            return `${esc(a.student_id)} (${esc(a.full_name)}: ${label})`;
+          });
+          alertBanner.innerHTML = `<strong>Cảnh báo kịch bản (${alerts.length}):</strong> ${msgItems.join(" · ")}`;
+          alertBanner.style.display = "block";
+        } else {
+          alertBanner.style.display = "none";
+        }
+
+        // Datalist lớp học & dropdown buổi học
+        document.getElementById("classListOptions").innerHTML = cachedClasses.map(
+          (c) => `<option value="${esc(c.class_id)}">${esc(c.class_name)} (${c.active_member_count} SV)</option>`
+        ).join("");
+        const sessSelect = document.getElementById("sessionSelect");
+        if (document.activeElement !== sessSelect) {
+          sessSelect.innerHTML = (d.recent_sessions || []).map((s) => {
+            const st = (!s.ended_at && s.status !== "closed") ? "Đang mở" : "Đã đóng";
+            const cid = s.class_id || s.class_name;
+            return `<option value="${esc(s.id)}" ${Number(s.id) === currentSessionId ? "selected" : ""}>#${esc(s.id)} · ${esc(cid)} · ${esc((s.started_at || "").slice(0, 16))} (${st})</option>`;
+          }).join("");
+        }
+
         const qrStateBadge = document.getElementById("qrStateBadge");
         qrStateBadge.textContent = sessionOpen ? "Đang mở" : "Đã đóng";
         qrStateBadge.className = `badge ${sessionOpen ? "badge-ok" : "badge-warn"}`;
@@ -323,21 +656,26 @@
         document.getElementById("attendanceProgress").style.width = `${attendancePercent}%`;
         document.getElementById("attendanceProgressTrack").setAttribute("aria-valuenow", String(attendancePercent));
         document.getElementById("attendancePercent").textContent = registeredCount
-          ? `${attendancePercent}% sĩ số đã điểm danh` : "Chưa có hồ sơ sinh viên";
+          ? `${attendancePercent}% có mặt · ${d.excused_count || 0} có phép · ${sessionOpen ? `${d.pending_checkin_count || 0} chưa điểm danh` : `${d.absent_count || 0} vắng`}`
+          : "Chưa có thành viên trong buổi này";
         document.getElementById("kpiHead").textContent = d.classroom.observed_count;
         document.getElementById("kpiPerson").textContent = d.classroom.person_count ?? 0;
         document.getElementById("kpiCam").innerHTML = d.classroom.camera_online
           ? `<span class="badge badge-ok">Online (${d.classroom.fps} FPS)</span>`
           : `<span class="badge badge-warn">Chưa bật smart_room.py</span>`;
+        document.getElementById("kpiAbsenceSummary").textContent = sessionOpen
+          ? "Đóng buổi để chốt danh sách Vắng"
+          : `Đã chốt sổ: ${d.absent_count || 0} Vắng, ${d.excused_count || 0} Có phép`;
+
         document.getElementById("cameraModelInfo").textContent = d.classroom.camera_online
-          ? `Model: ${d.classroom.model_name || "chưa rõ"} | Input: ${d.classroom.input_resolution || "chưa rõ"} | Camera: ${d.classroom.camera_index ?? "chưa rõ"}`
+          ? `Model: ${d.classroom.model_name || "chưa rõ"} | Input: ${d.classroom.input_resolution || "chưa rõ"} | Cam: ${d.classroom.camera_index ?? "chưa rõ"}`
           : "Chưa nhận dữ liệu camera.";
         document.getElementById("cameraPerformanceInfo").textContent = d.classroom.camera_online
-          ? `Ngưỡng confidence Head/Person: ${Number(d.classroom.head_confidence).toFixed(2)} / ${Number(d.classroom.person_confidence).toFixed(2)} | Detection FPS: ${Number(d.classroom.detection_fps).toFixed(1)} | Processing FPS: ${Number(d.classroom.processing_fps).toFixed(1)}`
-          : "";
+          ? `Conf H/P: ${Number(d.classroom.head_confidence).toFixed(2)}/${Number(d.classroom.person_confidence).toFixed(2)} | Det: ${Number(d.classroom.detection_fps).toFixed(1)} FPS`
+          : "Chờ kết nối";
         document.getElementById("cameraResourceInfo").textContent = d.classroom.camera_online
-          ? `CPU hệ thống: ${Number(d.classroom.cpu_usage_percent).toFixed(1)}% | RAM hệ thống: ${Number(d.classroom.ram_usage_percent).toFixed(1)}% | SMART ROOM RAM: ${Number(d.classroom.app_memory_mb).toFixed(0)} MB`
-          : "";
+          ? `CPU: ${Number(d.classroom.cpu_usage_percent).toFixed(0)}% | RAM: ${Number(d.classroom.app_memory_mb).toFixed(0)} MB`
+          : "Chờ kết nối";
         document.getElementById("checkinLink").textContent = d.checkin_url;
         document.getElementById("qrImg").style.display = sessionOpen ? "block" : "none";
         document.getElementById("localhostWarn").style.display = sessionOpen && d.qr_is_localhost ? "block" : "none";
@@ -353,55 +691,97 @@
           lastQrRefresh = Date.now();
         }
 
-        // Bảng điểm danh
+        // 1. Bảng điểm danh đầy đủ thành viên buổi (Có mặt / Đi muộn / Chưa điểm danh / Vắng / Có phép + Thời gian)
+        const roster = d.roster_attendance || d.attendance || [];
         const attBody = document.getElementById("attBody");
-        attBody.innerHTML = !d.attendance.length
-          ? `<tr><td colspan="5" class="muted">Chưa có sinh viên check-in.</td></tr>`
-          : d.attendance.map((r) => `
-            <tr>
-              <td>${esc(r.student_id)}</td>
-              <td>${esc(r.full_name)}</td>
-              <td>${esc((r.checked_in_at || "").slice(11))}</td>
-              <td><span class="badge badge-ok">${esc(r.status)}</span></td>
-              <td>${esc(r.source || "mobile_1to1")}</td>
-            </tr>`).join("");
+        attBody.innerHTML = !roster.length
+          ? `<tr><td colspan="9" class="empty-state">Chưa có sinh viên nào trong buổi học này. Hãy import CSV hoặc đăng ký khuôn mặt.</td></tr>`
+          : roster.map((r) => {
+            const timeTxt = r.checked_in ? esc((r.checked_in_at || "").slice(11)) : `<span class="muted">--</span>`;
+            const presTxt = formatDuration(r.presence_seconds);
+            const offTxt = Number(r.off_task_seconds || 0) > 0 ? `${Number(r.off_task_seconds).toFixed(1)}s` : `<span class="muted">0s</span>`;
+            const focusTxt = (r.focus_ratio_percent !== null && r.focus_ratio_percent !== undefined)
+              ? `${Number(r.focus_ratio_percent).toFixed(0)}%`
+              : `<span class="muted">--</span>`;
+            let flagHtml = "";
+            if (r.scenario_flag === "CHECKIN_KHONG_HIEN_DIEN_CAM") {
+              flagHtml = `<span class="badge badge-err">Check-in không thấy cam</span> `;
+            } else if (r.scenario_flag === "CO_TREN_CAM_CHUA_CHECKIN") {
+              flagHtml = `<span class="badge badge-warn">Có trên cam chưa check-in</span> `;
+            }
+            const srcNote = flagHtml + ([r.source, r.note].filter(Boolean).map(esc).join(" · ") || (flagHtml ? "" : `<span class="muted">--</span>`));
+            let actionHtml = `<span class="muted">--</span>`;
+            if (!r.checked_in) {
+              actionHtml = r.status === "Co phep"
+                ? `<button class="btn btn-quiet btn-sm" data-action="unexcuse" data-sid="${esc(r.student_id)}">Hủy phép</button>`
+                : `<button class="btn btn-amber btn-sm" data-action="excuse" data-sid="${esc(r.student_id)}">Chấm Có phép</button>`;
+            }
+            return `
+              <tr>
+                <td><strong>${esc(r.student_id)}</strong></td>
+                <td>${esc(r.full_name)}</td>
+                <td>${timeTxt}</td>
+                <td>${statusBadgeHtml(r.status)}</td>
+                <td>${presTxt}</td>
+                <td>${offTxt}</td>
+                <td>${focusTxt}</td>
+                <td>${srcNote}</td>
+                <td>${actionHtml}</td>
+              </tr>`;
+          }).join("");
 
-        // Bảng hồ sơ sinh viên + duyệt
+        // Dropdown thêm sinh viên từ lớp khác vào lớp hiện tại
+        const inClassIds = new Set((d.students || []).map((s) => s.student_id));
+        const otherStudents = (d.all_students || []).filter((s) => !inClassIds.has(s.student_id));
+        const existSel = document.getElementById("existingStudentSelect");
+        if (document.activeElement !== existSel) {
+          existSel.innerHTML = `<option value="">-- Thêm sinh viên đã có hồ sơ (${otherStudents.length} SV lớp khác) --</option>` +
+            otherStudents.map((s) => `<option value="${esc(s.student_id)}">${esc(s.student_id)} - ${esc(s.full_name)} (${esc((s.classes || []).join(", "))})</option>`).join("");
+        }
+
+        // 2. Bảng hồ sơ sinh viên của lớp hiện tại (không dùng Date.now() mỗi 3s cho ảnh mẫu)
         const stuBody = document.getElementById("stuBody");
         const studentQuery = document.getElementById("studentSearch").value.trim().toLocaleLowerCase("vi");
         const visibleStudents = d.students.filter((student) =>
           !studentQuery || `${student.student_id} ${student.full_name}`.toLocaleLowerCase("vi").includes(studentQuery));
         stuBody.innerHTML = !visibleStudents.length
           ? (d.students.length
-            ? `<tr><td colspan="6" class="empty-state">Không có hồ sơ khớp từ khóa.</td></tr>`
-            : `<tr><td colspan="6" class="empty-state">Chưa có sinh viên đăng ký khuôn mặt.</td></tr>`)
+            ? `<tr><td colspan="7" class="empty-state">Không có hồ sơ khớp từ khóa.</td></tr>`
+            : `<tr><td colspan="7" class="empty-state">Chưa có sinh viên trong lớp ${esc(currentClassId)}.</td></tr>`)
           : visibleStudents.map((s) => {
+            const cacheKey = `${s.sample_count}_${s.profile_status}`;
             const thumb = s.has_preview
-              ? `<img class="thumb" alt="Ảnh khuôn mặt nhìn thẳng của ${esc(s.full_name)}" title="Ảnh khuôn mặt nhìn thẳng" src="/api/faces/${encodeURIComponent(s.student_id)}.jpg?t=${Date.now()}" />`
+              ? `<img class="thumb" alt="Ảnh mẫu ${esc(s.full_name)}" src="/api/faces/${encodeURIComponent(s.student_id)}.jpg?v=${encodeURIComponent(cacheKey)}" />`
               : `<span class="muted">--</span>`;
-            const isPending = s.profile_status !== "active";
-            const badge = isPending
+            const isPending = s.profile_status === "pending";
+            const isUnreg = s.profile_status === "unregistered";
+            const badge = isUnreg
+              ? `<span class="badge badge-neutral">Chưa đăng ký mặt</span>`
+              : isPending
               ? `<span class="badge badge-warn">Chờ duyệt</span>`
               : `<span class="badge badge-ok">Đã duyệt</span>`;
             const approveBtn = isPending
               ? `<button class="btn btn-green btn-sm" data-action="approve" data-sid="${esc(s.student_id)}">Duyệt</button>`
               : ``;
+            const classesBadges = (s.classes || [currentClassId]).map((c) => `<span class="badge badge-neutral">${esc(c)}</span>`).join(" ");
             return `
               <tr>
                 <td>${thumb}</td>
-                <td>${esc(s.student_id)}</td>
+                <td><strong>${esc(s.student_id)}</strong></td>
                 <td>${esc(s.full_name)}</td>
+                <td>${classesBadges}</td>
                 <td>${esc(s.sample_count)} mẫu</td>
                 <td>${badge}</td>
-                <td style="display:flex;gap:6px;">
+                <td style="display:flex;gap:5px;flex-wrap:wrap;">
                   ${approveBtn}
-                  <button class="btn btn-blue btn-sm" data-action="edit" data-sid="${esc(s.student_id)}" data-name="${esc(s.full_name)}">Sửa thông tin</button>
-                  <button class="btn btn-red btn-sm" data-action="delete" data-sid="${esc(s.student_id)}">Xóa</button>
+                  <button class="btn btn-blue btn-sm" data-action="edit" data-sid="${esc(s.student_id)}" data-name="${esc(s.full_name)}">Sửa</button>
+                  <button class="btn btn-amber btn-sm" data-action="remove-class" data-sid="${esc(s.student_id)}">Gỡ khỏi lớp</button>
+                  <button class="btn btn-red btn-sm" data-action="delete" data-sid="${esc(s.student_id)}">Xóa hẳn</button>
                 </td>
               </tr>`;
           }).join("");
 
-        // Yêu cầu thủ công
+        // 3. Yêu cầu thủ công
         const mList = document.getElementById("manualList");
         mList.innerHTML = !d.manual_requests.length
           ? `<span class="muted">Không có yêu cầu nào.</span>`
@@ -414,17 +794,57 @@
               </div>
             </div>`).join("");
 
-        // Sự kiện hành vi
+        // 4. Bảng tổng hợp quan sát hành vi theo sinh viên (gọn cho cả buổi dài)
+        const sumBody = document.getElementById("behaviorSummaryBody");
+        const bSummary = d.behavior_summary || [];
+        sumBody.innerHTML = !bSummary.length
+          ? `<tr><td colspan="6" class="empty-state">Chưa có đợt quan sát hướng đầu kéo dài nào được gắn với sinh viên đã xác nhận.</td></tr>`
+          : bSummary.map((b) => `
+            <tr>
+              <td><strong>${esc(b.student_id)}</strong></td>
+              <td>${esc(b.full_name)}</td>
+              <td>${esc(b.episode_count)} đợt</td>
+              <td>${Number(b.total_duration_sec || 0).toFixed(1)}s</td>
+              <td><span class="badge badge-warn">${esc(b.last_event_type || "")}</span></td>
+              <td>${esc(b.last_event_at || "")}</td>
+            </tr>`).join("");
+
+        // Nhật ký chi tiết từng đợt (có đầy đủ ngày + giờ)
         const evtBody = document.getElementById("evtBody");
         evtBody.innerHTML = !d.behavior_events.length
-          ? `<tr><td colspan="4" class="muted">Chưa ghi nhận sự kiện nào.</td></tr>`
+          ? `<tr><td colspan="4" class="muted">Chưa ghi nhận đợt quan sát nào.</td></tr>`
           : d.behavior_events.map((e) => `
             <tr>
-              <td>${esc((e.created_at || "").slice(11))}</td>
-              <td>${e.student_id ? `${esc(e.student_id)} - ${esc(e.full_name)}` : `Unknown #${esc(e.track_id)}`}</td>
+              <td>${esc(e.created_at || "")}</td>
+              <td>${esc(e.student_id)} - ${esc(e.full_name)}</td>
               <td><span class="badge badge-warn">${esc(e.event_type)}</span></td>
-              <td>${esc(e.duration_sec)}s</td>
+              <td>${Number(e.duration_sec || 0).toFixed(1)}s</td>
             </tr>`).join("");
+
+        // 5. Báo cáo tổng hợp cấp lớp xuyên suốt nhiều buổi
+        const reportBody = document.getElementById("classReportBody");
+        const reportRows = d.class_report?.students || [];
+        reportBody.innerHTML = !reportRows.length
+          ? `<tr><td colspan="11" class="empty-state">Chưa có dữ liệu tổng hợp cho lớp này.</td></tr>`
+          : reportRows.map((row) => {
+            const focus = (row.focus_rate_percent !== null && row.focus_rate_percent !== undefined)
+              ? `${Number(row.focus_rate_percent).toFixed(1)}%`
+              : `--`;
+            return `
+              <tr>
+                <td><strong>${esc(row.student_id)}</strong></td>
+                <td>${esc(row.full_name)}</td>
+                <td>${esc(row.total_sessions)}</td>
+                <td>${esc(row.present_sessions)}</td>
+                <td>${esc(row.late_sessions)}</td>
+                <td>${esc(row.absent_sessions)}</td>
+                <td>${esc(row.excused_sessions)}</td>
+                <td><strong>${Number(row.attendance_rate_percent || 0).toFixed(1)}%</strong></td>
+                <td>${formatDuration(row.total_presence_seconds)}</td>
+                <td>${Number(row.total_off_task_seconds || 0).toFixed(1)}s</td>
+                <td>${focus}</td>
+              </tr>`;
+          }).join("");
         setDashboardStatus("");
       } catch (e) {
         setDashboardStatus("Mất kết nối máy chủ hoặc phiên đăng nhập hết hạn. Dữ liệu đang hiển thị có thể đã cũ.");
@@ -444,12 +864,21 @@
       refreshDashboard();
     }
 
+    document.getElementById("attBody").addEventListener("click", (event) => {
+      const btn = event.target.closest("button[data-action]");
+      if (!btn) return;
+      const sid = btn.dataset.sid;
+      if (btn.dataset.action === "excuse") toggleExcuseAbsence(sid, true);
+      if (btn.dataset.action === "unexcuse") toggleExcuseAbsence(sid, false);
+    });
+
     document.getElementById("stuBody").addEventListener("click", (event) => {
       const button = event.target.closest("button[data-action]");
       if (!button) return;
       const sid = button.dataset.sid;
       if (button.dataset.action === "approve") approveStudent(sid, true);
       if (button.dataset.action === "edit") editStudent(sid, button.dataset.name);
+      if (button.dataset.action === "remove-class") removeStudentFromClass(sid);
       if (button.dataset.action === "delete") deleteStudent(sid);
     });
 
@@ -459,23 +888,35 @@
     });
 
     async function openNewSession() {
-      const cname = prompt("Nhập tên lớp cho buổi học mới:", "XLAS_2026");
-      if (!cname) return;
+      const cidInput = document.getElementById("openClassId").value.trim();
+      const cid = cidInput || prompt("Nhập mã lớp cho buổi học mới:", currentClassId || "XLAS_2026");
+      if (!cid || !cid.trim()) return;
+      const cname = document.getElementById("openClassName").value.trim() || cid.trim();
+      const room = document.getElementById("openRoom").value.trim();
+      const lateVal = Number(document.getElementById("openLateMin").value || 15);
+      const schedEnd = document.getElementById("openSchedEnd").value.trim();
       const opened = await performDashboardAction("/api/session/open", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ class_name: cname }),
-      }, "Đã mở buổi học.", "Không mở được buổi học");
+        body: JSON.stringify({
+          class_id: cid.trim(),
+          class_name: cname,
+          room,
+          late_after_min: Number.isFinite(lateVal) ? lateVal : 15,
+          scheduled_end: schedEnd,
+        }),
+      }, `Đã mở buổi học mới cho lớp ${cid.trim()}.`, "Không mở được buổi học");
       if (!opened) return;
+      document.getElementById("newSessionPanel").classList.remove("open");
       lastQrRefresh = 0;
       refreshDashboard();
     }
 
     async function closeSession() {
-      if (!confirm("Đóng buổi học hiện tại? QR, camera và check-in sẽ ngừng nhận dữ liệu.")) return;
+      if (!confirm("Đóng buổi học hiện tại và chốt danh sách Vắng? QR, camera và check-in sẽ ngừng nhận dữ liệu cho buổi này.")) return;
       const closed = await performDashboardAction(
         "/api/session/close", { method: "POST" },
-        "Đã đóng buổi học.", "Không đóng được buổi học",
+        "Đã đóng buổi học và chốt danh sách vắng.", "Không đóng được buổi học",
       );
       if (!closed) return;
       lastQrRefresh = 0;

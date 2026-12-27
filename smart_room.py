@@ -1,27 +1,24 @@
 """SMART ROOM — Hệ thống phòng học thông minh:
 - Nhận diện đa khuôn mặt thời gian thực (YuNet + Affine Alignment + SFace 128D)
+- Phân giải danh tính toàn cục (1 danh tính chỉ thuộc tối đa 1 track tại một thời điểm)
 - Đồng bộ điểm danh điện thoại và buổi học từ server.py
-- Quan sát hướng đầu từng track (MediaPipe + solvePnP), không kết luận mức độ tập trung
+- Quan sát hướng đầu/mắt theo đợt (episode + hysteresis + cooldown), không kết luận mức độ tập trung
 - Trực quan hóa pipeline Xử lý ảnh số Chương 5 (phím D)
 
 Chạy: .venv\\Scripts\\python.exe smart_room.py
 Phím tắt:
-  E       : Đăng ký khuôn mặt sinh viên mới (nhập MSSV + Họ tên, tự chụp 5 mẫu nét)
+  C       : Đổi camera (webcam laptop <-> camera ảo Camo)
   D       : Bật/tắt cửa sổ Debug Pipeline Xử lý ảnh số (LAB/CLAHE + Sobel/Adaptive + Aligned)
   S/Space : Chụp frame camera hiện tại & quét chi tiết
-  I       : Nạp ảnh lớp học từ máy (hỗ trợ đường dẫn tiếng Việt)
-  R       : Xuất báo cáo điểm danh & tập trung ra file CSV ngay lập tức
-  C       : Đổi camera (webcam laptop <-> camera ảo Camo)
+  R       : Xuất báo cáo điểm danh & quan sát hành vi ra file CSV ngay lập tức
   F       : Bật/tắt toàn màn hình
-  Q / ESC : Đóng camera, xuất CSV; buổi học trên server vẫn tiếp tục
+  A       : Bật/tắt chế độ camera tự điểm danh (mặc định tắt)
+  Q / ESC : Đóng camera, chốt các đợt quan sát đang mở và xuất CSV
 """
 
 import os
 import time
-import tkinter as tk
-from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, simpledialog
 from typing import Dict, List, Optional, Tuple
 
 import cv2
@@ -67,10 +64,15 @@ from vision.face_recognizer import FaceRecognitionEngine
 from vision.head_pose import AttentionMonitor, HeadPoseEstimator, match_poses_one_to_one
 from vision.liveness import ClassroomLivenessTracker
 from vision.preprocess import ImagePreprocessor
-from vision.tracker import PersonTracker, TemporalCountFilter, update_identity
+from vision.tracker import (
+    PersonTracker,
+    TemporalCountFilter,
+    arbitrate_track_identities,
+    update_identity,
+)
 from vision.classroom_sync import ClassroomSync
-from vision.camera_connection import CameraReadMonitor, reconnect_due
-from vision.camera_ui import render_studio_frame
+from vision.camera_connection import CameraReadMonitor, reconnect_due, should_attempt_reconnect
+from vision.camera_ui import render_studio_frame, CANVAS_W, CANVAS_H
 
 
 def _ascii_safe(text: str) -> str:
@@ -99,17 +101,6 @@ def draw_text(
         image, safe, xy, cv2.FONT_HERSHEY_SIMPLEX, scale,
         color, thickness, cv2.LINE_AA,
     )
-
-
-def imread_unicode(path: str) -> Optional[np.ndarray]:
-    """Đọc ảnh hỗ trợ đường dẫn có dấu tiếng Việt trên Windows."""
-    try:
-        data = np.fromfile(path, dtype=np.uint8)
-        if data.size == 0:
-            return None
-        return cv2.imdecode(data, cv2.IMREAD_COLOR)
-    except OSError:
-        return None
 
 
 def open_camera(camera_index: int) -> Optional[cv2.VideoCapture]:
@@ -142,7 +133,8 @@ def find_next_camera(current_index: int) -> Tuple[Optional[cv2.VideoCapture], Op
     if current_index < 0 and os.environ.get("SMART_ROOM_CAMERA_INDEX") is not None:
         idx = int(os.environ["SMART_ROOM_CAMERA_INDEX"])
         cap = open_camera(idx)
-        return (cap, idx) if cap is not None else (None, None)
+        if cap is not None:
+            return cap, idx
     for offset in range(1, MAX_CAMERA_INDEX + 2):
         idx = (current_index + offset) % (MAX_CAMERA_INDEX + 1)
         if idx == current_index:
@@ -151,86 +143,6 @@ def find_next_camera(current_index: int) -> Tuple[Optional[cv2.VideoCapture], Op
         if cap is not None:
             return cap, idx
     return None, None
-
-
-def prompt_enroll_student() -> Optional[Tuple[str, str]]:
-    """Mở hộp thoại ngắn nhập MSSV và Họ tên để đăng ký khuôn mặt."""
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    try:
-        sid = simpledialog.askstring("Dang ky sinh vien", "Nhap Ma so sinh vien (MSSV):", parent=root)
-        if not sid or not sid.strip():
-            return None
-        name = simpledialog.askstring("Dang ky sinh vien", "Nhap Ho va Ten sinh vien:", parent=root)
-        if not name or not name.strip():
-            return None
-        return sid.strip(), name.strip()
-    finally:
-        root.destroy()
-
-
-def choose_image_file() -> str:
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    try:
-        return filedialog.askopenfilename(
-            parent=root,
-            title="Chon anh lop hoc",
-            filetypes=[("Anh", "*.jpg *.jpeg *.png *.bmp"), ("Tat ca", "*.*")],
-        )
-    finally:
-        root.destroy()
-
-
-def draw_buttons(
-    frame: np.ndarray,
-    buttons: List[Tuple[str, str]],
-    button_rects: Dict[str, Tuple[int, int, int, int]],
-) -> None:
-    """Vẽ nhóm nút gọn nhẹ ở góc dưới để nhường tối đa khung hình cho camera."""
-    h, w = frame.shape[:2]
-    scale = max(0.70, min(1.0, min(w / 1280.0, h / 720.0)))
-    btn_h = max(24, int(28 * scale))
-    gap = max(4, int(6 * scale))
-    font_scale = 0.40 * scale
-    pad_x = max(8, int(11 * scale))
-    widths = [max(int(68 * scale), cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0] + pad_x * 2)
-              for _, label in buttons]
-    button_rects.clear()
-    rows = [list(range(len(buttons)))]
-    if sum(widths) + gap * max(0, len(buttons) - 1) > w - 16:
-        split = (len(buttons) + 1) // 2
-        rows = [list(range(split)), list(range(split, len(buttons)))]
-
-    bottom = h - max(6, int(8 * scale))
-    overlay = frame.copy()
-
-    for row_number, indexes in enumerate(rows):
-        row_width = sum(widths[i] for i in indexes) + gap * max(0, len(indexes) - 1)
-        right = min(w - 10, (w + row_width) // 2)
-        y2 = bottom - (len(rows) - 1 - row_number) * (btn_h + gap)
-        y1 = max(4, y2 - btn_h)
-        for i in reversed(indexes):
-            action_name, _ = buttons[i]
-            btn_w = widths[i]
-            x2 = right
-            x1 = max(8, x2 - btn_w)
-            cv2.rectangle(overlay, (x1, y1), (x2, y2), (20, 30, 44), -1)
-            button_rects[action_name] = (x1, y1, x2, y2)
-            right = x1 - gap
-
-    cv2.addWeighted(overlay, 0.65, frame, 0.35, 0, frame)
-
-    for action_name, label in buttons:
-        x1, y1, x2, y2 = button_rects[action_name]
-        btn_w = x2 - x1
-        cv2.rectangle(frame, (x1, y1), (x2, y2), (95, 145, 195), 1)
-        tw = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0]
-        tx = x1 + max(4, (btn_w - tw) // 2)
-        ty = y1 + (btn_h + int(9 * scale)) // 2
-        draw_text(frame, label, (tx, ty), (240, 246, 255), font_scale, 1)
 
 
 def _model_display_name(model_path: Path) -> str:
@@ -464,8 +376,9 @@ def main() -> None:
         return
     session_id = int(dashboard["session"]["id"])
     session_class_name = dashboard["session"]["class_name"]
-    gallery = db.load_gallery(only_active=True, class_name=session_class_name)
-    gallery_sig = db.get_gallery_signature(session_class_name)
+    session_class_key = dashboard["session"].get("class_id") or session_class_name
+    gallery = db.load_gallery(only_active=True, class_name=session_class_key)
+    gallery_sig = db.get_gallery_signature(session_class_key)
     checked_in_students = {
         row["student_id"]: {**row, "time": row["checked_in_at"][11:19]}
         for row in dashboard["attendance"]
@@ -511,8 +424,19 @@ def main() -> None:
     status_banner = f"Phien #{session_id} | Lop {session_class_name} | Da dang ky: {len(gallery)} SV"
     banner_until = time.monotonic() + 6.0
 
-    # Trạng thái đăng ký sinh viên (Enroll)
-    enroll_state: Optional[dict] = None  # {student_id, full_name, collected, last_capture_t}
+    def flush_behavior_episodes(target_session_id: int) -> None:
+        for ep in attention_monitor.flush_open_episodes():
+            if ep.get("student_id"):
+                sync.event(
+                    {
+                        "session_id": target_session_id,
+                        "event_id": ep["event_id"],
+                        "student_id": ep["student_id"],
+                        "track_id": ep["track_id"],
+                        "event_type": ep["event_type"],
+                        "duration_sec": ep["duration_sec"],
+                    }
+                )
 
     button_rects: Dict[str, Tuple[int, int, int, int]] = {}
     pending_action = {"value": None}
@@ -575,7 +499,7 @@ def main() -> None:
         last_camera_rescan_t = time.monotonic() - CAMERA_RESCAN_INTERVAL_SECONDS
 
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
-        cv2.resizeWindow(WINDOW_NAME, CAMERA_WIDTH, CAMERA_HEIGHT)
+        cv2.resizeWindow(WINDOW_NAME, CANVAS_W, CANVAS_H)
         cv2.setMouseCallback(WINDOW_NAME, mouse_callback)
 
         fps_smooth = 0.0
@@ -585,6 +509,10 @@ def main() -> None:
         last_gallery_sync_t = 0.0
         last_head_detection_t = float("-inf")
         last_yolo_detection_t = None
+        presence_accum: Dict[str, dict] = {}
+        last_presence_t: Optional[float] = None
+        session_activity_mode = str(dashboard["session"].get("activity_mode") or "lecture")
+        attention_monitor.set_activity_mode(session_activity_mode)
 
         while True:
             preview_source = None
@@ -594,8 +522,15 @@ def main() -> None:
             person_count = 0
             att_summary = {"facing": 0, "distracted": 0, "unknown": 0}
             now = time.monotonic()
-            if (camera is None and camera_retry_enabled
-                    and reconnect_due(now, last_camera_retry_t, CAMERA_RECONNECT_INTERVAL_SECONDS)):
+            inspecting_static = (mode == "image" and image_frame is not None and not camera_retry_enabled)
+            if should_attempt_reconnect(
+                camera is not None,
+                camera_retry_enabled,
+                inspecting_static,
+                now,
+                last_camera_retry_t,
+                CAMERA_RECONNECT_INTERVAL_SECONDS,
+            ):
                 last_camera_retry_t = now
                 reconnected_camera = None
                 reconnected_index = camera_index
@@ -622,22 +557,37 @@ def main() -> None:
                     cached_yolo_heads = []
                     cached_yolo_people = []
                     last_yolo_detection_t = None
+                    presence_accum.clear()
+                    last_presence_t = None
                     set_banner(f"Camera da ket noi lai o index {camera_index}.", 5.0)
             dashboard, sync_error = sync.snapshot()
             current_session = dashboard["session"]
             if int(current_session["id"]) != session_id:
+                flush_behavior_episodes(session_id)
                 session_id = int(current_session["id"])
                 session_class_name = current_session["class_name"]
-                gallery = db.load_gallery(only_active=True, class_name=session_class_name)
-                gallery_sig = db.get_gallery_signature(session_class_name)
+                session_class_key = current_session.get("class_id") or session_class_name
+                session_activity_mode = str(current_session.get("activity_mode") or "lecture")
+                attention_monitor.set_activity_mode(session_activity_mode)
+                gallery = db.load_gallery(only_active=True, class_name=session_class_key)
+                gallery_sig = db.get_gallery_signature(session_class_key)
                 tracker.reset()
                 count_filter.reset()
                 body_tracker.reset()
                 body_count_filter.reset()
                 attention_monitor.reset()
+                liveness_tracker.reset()
+                presence_accum.clear()
+                last_presence_t = None
                 latest_pose_faces = []
                 stats = {"frame_count": 0, "person_total": 0, "person_max": 0}
                 set_banner(f"Da chuyen sang buoi #{session_id} - {session_class_name}")
+            else:
+                new_mode = str(current_session.get("activity_mode") or "lecture")
+                if new_mode != session_activity_mode:
+                    session_activity_mode = new_mode
+                    attention_monitor.set_activity_mode(session_activity_mode)
+                    set_banner(f"Che do tiet hoc: {session_activity_mode}", 3.0)
             checked_in_students = {
                 row["student_id"]: {**row, "time": row["checked_in_at"][11:19]}
                 for row in dashboard["attendance"]
@@ -728,11 +678,6 @@ def main() -> None:
                     pose_updated = True
 
                 fresh_poses = latest_pose_faces if time.monotonic() - latest_pose_time <= 0.5 else []
-                per_track_att, att_summary = attention_monitor.update(
-                    active_tracks,
-                    fresh_poses,
-                    now
-                )
                 liveness_map = liveness_tracker.update(
                     scan_frame,
                     active_tracks,
@@ -740,90 +685,102 @@ def main() -> None:
                     now,
                 )
 
-                # 5. Chế độ đăng ký sinh viên mới (Enroll) nếu đang bật
-                if enroll_state is not None:
-                    if len(detections) == 1:
-                        det = detections[0]
-                        aligned, emb = face_engine.align_and_extract(enhanced_bgr, det["raw"])
-                        sharpness = preprocessor.compute_sharpness(aligned)
-                        last_debug_face = aligned
-                        last_debug_sharpness = sharpness
-                        # Chỉ lấy mẫu khi ảnh đủ nét và cách mẫu trước >= 0.35s
-                        if (
-                            sharpness >= MIN_FACE_SHARPNESS_LAPLACIAN
-                            and now - enroll_state["last_capture_t"] >= 0.35
-                        ):
-                            db.upsert_student(
-                                enroll_state["student_id"],
-                                enroll_state["full_name"],
-                                session_class_name,
-                            )
-                            db.add_embedding(enroll_state["student_id"], emb, sharpness)
-                            enroll_state["collected"] += 1
-                            enroll_state["last_capture_t"] = now
-                            if enroll_state["collected"] >= ENROLL_SAMPLES_REQUIRED:
-                                gallery = db.load_gallery(only_active=True)
-                                tracker.reset()
-                                set_banner(
-                                    f"Dang ky thanh cong {enroll_state['student_id']} - {enroll_state['full_name']}!",
-                                    5.0,
-                                )
-                                enroll_state = None
-                    # Vẽ thanh tiến độ đăng ký
-                    if enroll_state is not None:
-                        cv2.rectangle(frame, (w // 2 - 260, 14), (w // 2 + 260, 82), (20, 45, 70), -1)
-                        cv2.rectangle(frame, (w // 2 - 260, 14), (w // 2 + 260, 82), (0, 220, 255), 2)
-                        draw_text(
-                            frame,
-                            f"DANG KY: {enroll_state['student_id']} ({enroll_state['collected']}/{ENROLL_SAMPLES_REQUIRED})",
-                            (w // 2 - 240, 42),
-                            (0, 235, 255),
-                            0.62,
-                            2,
-                        )
-                        draw_text(
-                            frame,
-                            "Giu 1 khuon mat ro net truoc camera (nhin thang / nghieng nhe)",
-                            (w // 2 - 240, 68),
-                            (230, 240, 250),
-                            0.46,
-                        )
-
-                # 6. Nhận diện khuôn mặt, check-in và ghi nhận hướng đầu quan sát được
-                for tr in active_tracks:
-                    ref = tr["ref"]
+                # 5. Nhận diện khuôn mặt từng track -> Phân giải danh tính toàn cục trước khi tính hành vi & vẽ
+                for track_item in active_tracks:
+                    ref = track_item["ref"]
                     needs_recog = (
-                        tr["detected"]
-                        and tr["raw"] is not None
+                        track_item["detected"]
+                        and track_item["raw"] is not None
                         and (
                             (ref["student_id"] is None and (stats["frame_count"] - ref["last_recog_frame"]) >= CAMERA_UNKNOWN_REFRESH_FRAMES)
                             or (stats["frame_count"] - ref["last_recog_frame"]) >= RECOGNIZE_REFRESH_INTERVAL
                         )
                     )
-                    if needs_recog and enroll_state is None:
-                        aligned, emb = face_engine.align_and_extract(enhanced_bgr, tr["raw"])
+                    if needs_recog:
+                        aligned, emb = face_engine.align_and_extract(enhanced_bgr, track_item["raw"])
                         sharpness = preprocessor.compute_sharpness(aligned)
                         sid, full_name, sim = face_engine.match_embedding(emb, gallery)
                         ref["last_recog_frame"] = stats["frame_count"]
                         last_debug_face = aligned
                         last_debug_sharpness = sharpness
                         last_debug_sim = sim
+                        update_identity(
+                            ref, sid, full_name, sim, ATTENDANCE_CONFIRM_FRAMES,
+                            now=now, sharpness=sharpness,
+                        )
 
-                        update_identity(ref, sid, full_name, sim, ATTENDANCE_CONFIRM_FRAMES)
+                # Phân giải xung đột toàn cục: tối đa 1 track được xác nhận cho mỗi student_id
+                arbitrate_track_identities(
+                    active_tracks,
+                    valid_gallery_ids=set(gallery.keys()),
+                    now=now,
+                )
+                for track_item in active_tracks:
+                    track_item["suspected_spoof"] = bool(
+                        liveness_map.get(track_item["id"], {}).get("is_spoof", False)
+                    )
 
-                    # Kiểm tra tín hiệu giả mạo màn hình; xác nhận danh tính dựa trên nhận diện ổn định (không khóa bằng chớp mắt)
+                # 6. Gom quan sát hành vi theo episode độc lập sau khi quyền gán tên đã ổn định
+                per_track_att, att_summary = attention_monitor.update(
+                    active_tracks,
+                    fresh_poses,
+                    now,
+                )
+                frame_dt = max(0.0, min(1.0, now - last_presence_t)) if last_presence_t is not None else 0.0
+                last_presence_t = now
+                if frame_dt > 0.0:
+                    for tr_pres in active_tracks:
+                        ref_p = tr_pres["ref"]
+                        sid_p = ref_p.get("student_id")
+                        if (
+                            sid_p is None
+                            or not ref_p.get("identity_locked", False)
+                            or ref_p.get("identity_conflicted", False)
+                            or tr_pres.get("suspected_spoof", False)
+                        ):
+                            continue
+                        bucket = presence_accum.setdefault(
+                            sid_p,
+                            {
+                                "student_id": sid_p,
+                                "presence_sec": 0.0,
+                                "facing_sec": 0.0,
+                                "head_down_sec": 0.0,
+                                "off_task_sec": 0.0,
+                                "unknown_sec": 0.0,
+                            },
+                        )
+                        bucket["presence_sec"] += frame_dt
+                        st_p = per_track_att.get(tr_pres["id"], {}).get("status", "unknown")
+                        if st_p == "facing":
+                            bucket["facing_sec"] += frame_dt
+                        elif st_p == "head_down":
+                            bucket["head_down_sec"] += frame_dt
+                        elif st_p == "distracted":
+                            bucket["off_task_sec"] += frame_dt
+                        else:
+                            bucket["unknown_sec"] += frame_dt
+                for ep in attention_monitor.pop_emitted_episodes():
+                    if ep.get("student_id"):
+                        sync.event(
+                            {
+                                "session_id": session_id,
+                                "event_id": ep["event_id"],
+                                "student_id": ep["student_id"],
+                                "track_id": ep["track_id"],
+                                "event_type": ep["event_type"],
+                                "duration_sec": ep["duration_sec"],
+                            }
+                        )
+
+                # 7. Auto-checkin (mặc định tắt) & Vẽ overlay
+                for tr in active_tracks:
+                    ref = tr["ref"]
                     live_info = liveness_map.get(tr["id"], {})
                     is_spoof = bool(live_info.get("is_spoof", False))
-                    can_trust_id = bool(ref.get("identity_locked", False))
-                    if (not can_trust_id and ref["student_id"] is not None
-                            and tr.get("student_id") == ref["student_id"]
-                            and not is_spoof):
-                        ref["identity_locked"] = True
-                        can_trust_id = True
-                    if can_trust_id:
-                        is_spoof = False  # identity and behavior are separate states.
+                    is_conflicted = bool(ref.get("identity_conflicted", False))
+                    can_trust_id = bool(ref.get("identity_locked", False)) and not is_conflicted and not is_spoof
 
-                    # Camera observes; only sends auto-checkin AFTER passing anti-spoof / natural blink
                     att_info = per_track_att.get(tr["id"], {})
                     sid_known = ref["student_id"]
                     if (
@@ -841,16 +798,7 @@ def main() -> None:
                                 "similarity": float(ref["similarity"]),
                             }
                         )
-                        set_banner(f"CAM DIEM DANH (LIVE OK): {sid_known} - {ref['full_name']}", 3.5)
-
-                    if att_info.get("new_inattentive_event") and not is_spoof and can_trust_id:
-                        sync.event({
-                            "session_id": session_id,
-                            "student_id": sid_known if can_trust_id else None,
-                            "track_id": tr["id"],
-                            "event_type": f"HUONG DAU LECH (CHAM NGUONG): {att_info.get('reason') or 'CHUA RO'}",
-                            "duration_sec": att_info.get("observed_duration_sec", INATTENTIVE_AFTER_SECONDS),
-                        })
+                        set_banner(f"CAM DIEM DANH: {sid_known} - {ref['full_name']}", 3.5)
 
                     # Vẽ bounding box, danh tính, hướng đầu quan sát và trạng thái liveness
                     x1, y1, x2, y2 = (int(v) for v in tr["box"])
@@ -858,28 +806,35 @@ def main() -> None:
                     att_status_type = att_info.get("status", "unknown")
 
                     if is_spoof:
-                        box_color = (0, 0, 255)    # Đỏ đậm: Giả mạo màn hình ĐT / ảnh tĩnh
+                        box_color = (0, 0, 255)    # Đỏ đậm: Nghi màn hình / khung ảnh kéo dài
                     elif not tr["detected"]:
                         box_color = (0, 195, 255)  # Vàng: ước lượng tạm khi miss ngắn
                     elif alert_level == "prolonged_direction":
-                        box_color = (0, 60, 255)   # Đỏ cam: hướng đầu lệch kéo dài
+                        box_color = (0, 60, 255)   # Đỏ cam: hướng đầu/mắt kéo dài
                     elif alert_level == "warning" or att_status_type == "distracted":
-                        box_color = (0, 150, 255)  # Cam: Nhắc nhở / lệch hướng
+                        box_color = (0, 150, 255)  # Cam: lệch hướng ngắn
                     elif sid_known is not None and can_trust_id:
-                        box_color = (0, 215, 105)  # Xanh lá: Người thật đã xác minh
+                        box_color = (0, 215, 105)  # Xanh lá: Đã xác nhận danh tính
                     elif not can_trust_id:
-                        box_color = (0, 220, 220)  # Chưa có bằng chứng người thật.
+                        box_color = (0, 220, 220)  # Đang nhận diện / xung đột
                     elif sid_known is not None:
-                        box_color = (0, 220, 220)  # Vàng chanh: Đang chờ chớp mắt xác nhận người thật
+                        box_color = (0, 220, 220)
                     else:
-                        box_color = (220, 180, 60) # Xanh lam nhạt: Người lạ (Unknown)
+                        box_color = (220, 180, 60) # Xanh lam nhạt: Unknown
 
                     cv2.rectangle(frame, (x1, y1), (x2, y2), box_color, 2)
 
                     if is_spoof:
-                        line1 = f"CANH BAO: {live_info.get('spoof_reason', 'GIA MAO')}"
+                        line1 = f"CANH BAO: {live_info.get('spoof_reason', 'NGHI MAN HINH')}"
                     elif not can_trust_id:
-                        line1 = f"SV #{tr['id']} (Dau/Xa)" if tr.get("raw") is None else f"Unknown #{tr['id']}"
+                        if ref.get("identity_conflicted"):
+                            line1 = f"Dang xac minh #{tr['id']}"
+                        elif ref.get("candidate_id"):
+                            line1 = f"Dang nhan dien #{tr['id']}"
+                        elif tr.get("raw") is None:
+                            line1 = f"SV #{tr['id']} (Dau/Xa)"
+                        else:
+                            line1 = f"Unknown #{tr['id']}"
                     elif sid_known is not None:
                         badge = " [OK]" if sid_known in checked_in_students else " [CHUA CHECK-IN]"
                         line1 = f"{ref['full_name']}"
@@ -890,7 +845,7 @@ def main() -> None:
                     else:
                         line1 = f"Unknown #{tr['id']}"
 
-                    pose_text = f"HUONG DAU: {att_info.get('alert_text', 'CHUA RO')}"
+                    pose_text = f"QUAN SAT: {att_info.get('alert_text', 'KHONG DU DU LIEU')}"
                     if debug_mode and att_info.get("yaw") is not None:
                         pose_text = f"{pose_text} (Y:{att_info['yaw']:.0f} P:{att_info['pitch']:.0f})"
 
@@ -902,21 +857,26 @@ def main() -> None:
                             "box": (x1, y1, x2, y2),
                             "color": box_color,
                             "line1": line1,
-                            "line2": pose_text if (debug_mode or alert_level is not None) else att_info.get("alert_text", "Hướng camera"),
+                            "line2": pose_text if (debug_mode or alert_level is not None) else att_info.get("alert_text", "HUONG CAMERA"),
                         }
                     )
 
-                # Đồng bộ hồ sơ khuôn mặt mới duyệt từ Web/Dashboard mỗi 5 giây
+                # Đồng bộ hồ sơ khuôn mặt mới duyệt/thu hồi từ Web/Dashboard mỗi 5 giây
                 if now - last_gallery_sync_t >= 5.0:
                     last_gallery_sync_t = now
-                    new_sig = db.get_gallery_signature(session_class_name)
+                    new_sig = db.get_gallery_signature(session_class_key)
                     if new_sig != gallery_sig:
-                        gallery = db.load_gallery(only_active=True, class_name=session_class_name)
+                        gallery = db.load_gallery(only_active=True, class_name=session_class_key)
                         gallery_sig = new_sig
-                        tracker.reset()
-                        attention_monitor.reset()
-                        latest_pose_faces = []
-                        set_banner(f"Da dong bo ho so moi tu Dashboard ({len(gallery)} SV).", 3.0)
+                        valid_ids = set(gallery.keys())
+                        # Chỉ thu hồi các track có hồ sơ bị gỡ/hủy duyệt; giữ ổn định các track hợp lệ khác
+                        for tr_obj in tracker.tracks.values():
+                            if tr_obj.get("student_id") and tr_obj["student_id"] not in valid_ids:
+                                tr_obj.update(
+                                    student_id=None, full_name="Unknown", identity_locked=False,
+                                    owner_established=False, candidate_id=None, candidate_streak=0,
+                                )
+                        set_banner(f"Da dong bo ho so tu Dashboard ({len(gallery)} SV).", 3.0)
 
                 # Đồng bộ trạng thái quan sát lớp lên Dashboard (server.py) mỗi 2 giây
                 if now - last_server_sync_t >= 2.0:
@@ -926,6 +886,8 @@ def main() -> None:
                         for t in active_tracks
                         if t["ref"]["student_id"] is not None
                         and t["ref"].get("identity_locked", False)
+                        and not t["ref"].get("identity_conflicted", False)
+                        and not t.get("suspected_spoof", False)
                     ]
                     unknown_cnt = len(active_tracks) - len(obs_students)
                     ram = psutil.virtual_memory()
@@ -953,11 +915,17 @@ def main() -> None:
                             "camera_index": camera_index,
                             "unknown_count": unknown_cnt,
                             "facing": att_summary["facing"],
+                            "head_down": att_summary.get("head_down", 0),
                             "distracted": att_summary["distracted"],
                             "unknown_pose": att_summary["unknown"],
                             "observed_students": obs_students,
+                            "presence_deltas": [
+                                {k: (round(v, 2) if isinstance(v, float) else v) for k, v in item.items()}
+                                for item in presence_accum.values()
+                            ],
                         },
                     )
+                    presence_accum.clear()
 
                 elapsed = now - started_clock
 
@@ -1014,7 +982,7 @@ def main() -> None:
                 status_banner=status_banner if now <= banner_until else "",
                 buttons=btns,
                 button_rects=button_rects,
-                enroll_state=enroll_state,
+                enroll_state=None,
                 enroll_required=ENROLL_SAMPLES_REQUIRED,
             )
             display_shape["width"] = preview.shape[1]
@@ -1026,7 +994,16 @@ def main() -> None:
                 break  # Win32 discards the handle when X is pressed.
             if visible < 1:
                 break
-            cv2.imshow(WINDOW_NAME, preview)
+            try:
+                _wx, _wy, win_w, win_h = cv2.getWindowImageRect(WINDOW_NAME)
+            except cv2.error:
+                win_w = win_h = 0
+            shown = preview
+            if win_w > 200 and win_h > 200 and (win_w, win_h) != (preview.shape[1], preview.shape[0]):
+                # Co giãn bằng AREA/CUBIC để chữ không bị vỡ như nội suy mặc định.
+                interp = cv2.INTER_AREA if win_w < preview.shape[1] else cv2.INTER_CUBIC
+                shown = cv2.resize(preview, (win_w, win_h), interpolation=interp)
+            cv2.imshow(WINDOW_NAME, shown)
 
             key = cv2.waitKey(1) & 0xFF
             action = pending_action["value"]
@@ -1066,6 +1043,7 @@ def main() -> None:
                     mode = "camera" if camera is not None else "image"
                     set_banner(f"Khong thay cam khac (0-{MAX_CAMERA_INDEX}); se tu dong thu lai Camo/webcam.", 8.0)
                 else:
+                    flush_behavior_episodes(session_id)
                     camera, camera_index = next_cam, next_idx
                     mode = "camera"
                     camera_read_monitor.reset()
@@ -1092,9 +1070,11 @@ def main() -> None:
                     yolo_img_head, yolo_img_person
                 )
                 mode = "image"
+                camera_retry_enabled = False
                 set_banner(f"Da chup & quet: {total_f} dau, {people_f} nguoi; nhan dien {rec_f} ten.", 5.0)
             elif action == "camera":
                 camera_retry_enabled = True
+                image_frame = None
                 if camera is None:
                     camera, camera_index = find_next_camera(-1)
                 if camera is not None:
@@ -1109,12 +1089,13 @@ def main() -> None:
                 else:
                     set_banner("Chua thay camera; SMART ROOM se tu dong thu lai.", 6.0)
             elif action == "export_csv":
-                csv_path = db.export_session_csv(session_id, session_class_name)
+                csv_path = db.export_session_csv(session_id, session_class_key)
                 if csv_path is not None:
                     set_banner(f"Da xuat CSV: {csv_path.name}", 5.0)
                 else:
                     set_banner("Loi xuat CSV!", 5.0)
     finally:
+        flush_behavior_episodes(session_id)
         if camera is not None:
             camera.release()
         if video_pose is not None:
@@ -1124,7 +1105,7 @@ def main() -> None:
         cv2.destroyAllWindows()
 
         sync.close()
-        csv_path = db.export_session_csv(session_id, session_class_name)
+        csv_path = db.export_session_csv(session_id, session_class_key)
         print(f"[SMART ROOM] Da dong camera phien #{session_id}. So SV diem danh: {len(checked_in_students)}")
         if csv_path is not None:
             print(f"[SMART ROOM] Bao cao CSV: {csv_path}")

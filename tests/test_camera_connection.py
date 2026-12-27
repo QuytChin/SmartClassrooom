@@ -1,8 +1,11 @@
 """Pure policies used to keep a virtual phone camera connected."""
-from pathlib import Path
 import unittest
 
-from vision.camera_connection import CameraReadMonitor, reconnect_due
+from vision.camera_connection import (
+    CameraReadMonitor,
+    reconnect_due,
+    should_attempt_reconnect,
+)
 
 
 class CameraReadMonitorTests(unittest.TestCase):
@@ -23,13 +26,51 @@ class CameraReadMonitorTests(unittest.TestCase):
         self.assertFalse(reconnect_due(now=11.9, last_attempt=10.0, interval=2.0))
         self.assertTrue(reconnect_due(now=12.0, last_attempt=10.0, interval=2.0))
 
-    def test_smart_room_retries_camo_and_does_not_retry_over_user_image(self):
-        source = Path("smart_room.py").read_text(encoding="utf-8")
-        self.assertIn("camera is None and camera_retry_enabled", source)
-        self.assertIn("open_camera(camera_index)", source)
-        self.assertIn("CAMERA_RESCAN_INTERVAL_SECONDS", source)
-        image_action = source[source.index('elif action == "open_image":'):]
-        self.assertIn("camera_retry_enabled = False", image_action)
+    def test_reconnect_policy_retries_dropped_camo_but_respects_pinned_static_scan(self):
+        # Camera dropped while streaming -> retry after interval
+        self.assertTrue(
+            should_attempt_reconnect(
+                camera_open=False,
+                retry_enabled=True,
+                user_inspecting_static_image=False,
+                now=15.0,
+                last_attempt=12.0,
+                interval=2.0,
+            )
+        )
+        # Before interval elapses -> wait
+        self.assertFalse(
+            should_attempt_reconnect(
+                camera_open=False,
+                retry_enabled=True,
+                user_inspecting_static_image=False,
+                now=13.5,
+                last_attempt=12.0,
+                interval=2.0,
+            )
+        )
+        # User is inspecting a captured static scan -> do not override view with background reconnect
+        self.assertFalse(
+            should_attempt_reconnect(
+                camera_open=False,
+                retry_enabled=False,
+                user_inspecting_static_image=True,
+                now=25.0,
+                last_attempt=12.0,
+                interval=2.0,
+            )
+        )
+        # Already open -> no reconnect needed
+        self.assertFalse(
+            should_attempt_reconnect(
+                camera_open=True,
+                retry_enabled=True,
+                user_inspecting_static_image=False,
+                now=25.0,
+                last_attempt=12.0,
+                interval=2.0,
+            )
+        )
 
 
 if __name__ == "__main__":

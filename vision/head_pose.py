@@ -1,8 +1,18 @@
-"""Estimate head orientation (MediaPipe FaceLandmarker + normalized solvePnP angles)
-and track orientation observations independently for each visible track.
+"""Ước lượng hướng đầu & mắt (MediaPipe FaceLandmarker + solvePnP + EAR)
+và gom quan sát hành vi thành từng đợt (episode) độc lập với danh tính/điểm danh.
+
+Nguyên tắc:
+- Nhãn mô tả quan sát thuần túy: HUONG CAMERA, QUAY NGANG, CUI DAU, NHAM MAT KEO DAI, KHONG DU DU LIEU.
+- Cúi đầu có thể là ghi chép -> KHÔNG mặc định là hành vi lệch hướng cần cảnh báo.
+- Chớp mắt bình thường (< 1.5s) không tạo cảnh báo; nhắm mắt kéo dài chỉ mô tả quan sát, không kết luận ngủ.
+- Thời gian unknown (mất pose) KHÔNG được cộng vào thời lượng hành vi, nhưng mất pose ngắn (<= 1.2s)
+  không làm reset toàn bộ timer vô điều kiện (hysteresis).
+- Có hồi phục hysteresis (0.8s) và cooldown giữa hai đợt liên tiếp để không spam sự kiện mỗi vài giây.
+- Không gắn sự kiện theo tên khi danh tính chưa xác nhận, đang xung đột hoặc đang nghi giả mạo.
 """
 
 import math
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -20,6 +30,12 @@ from config import (
     WARNING_AFTER_SECONDS,
 )
 
+CLOSED_EYE_EAR_THRESHOLD = 0.195
+NORMAL_BLINK_IGNORE_SECONDS = 1.2
+POSE_LOSS_GRACE_SECONDS = 1.2
+RECOVERY_HYSTERESIS_SECONDS = 0.8
+EPISODE_COOLDOWN_SECONDS = 12.0
+
 
 def _wrap_angle_deg(angle: float) -> float:
     """Đưa góc Euler bị nhảy quanh ±180° về miền [-90°, +90°] quanh tư thế nhìn thẳng."""
@@ -31,26 +47,19 @@ def _wrap_angle_deg(angle: float) -> float:
 
 
 class HeadPoseEstimator:
-    """Ước lượng góc quay ngang (Yaw) và cúi/ngẩng (Pitch) bằng 6 điểm 3D-2D solvePnP.
+    """Ước lượng góc quay ngang (Yaw), cúi/ngẩng (Pitch) và độ mở mắt (EAR)."""
 
-    Tách riêng 2 chế độ MediaPipe:
-    - mode="video": dùng cho camera realtime, tự quản lý timestamp tăng nghiêm ngặt.
-    - mode="image": dùng cho ảnh chụp / nạp ảnh độc lập (khắc phục lỗi SR-21).
-    """
-
-    # 6 điểm mốc chuẩn: chóp mũi, cằm, khóe mắt trái/phải, khóe miệng trái/phải
     LANDMARK_INDICES = (1, 152, 33, 263, 61, 291)
-    # 6 điểm viền mắt trái & phải để tính chỉ số EAR (Eye Aspect Ratio) chống ảnh tĩnh
     LEFT_EYE_EAR_IDX = (33, 160, 158, 133, 153, 144)
     RIGHT_EYE_EAR_IDX = (362, 385, 387, 263, 373, 380)
     MODEL_POINTS = np.array(
         [
-            (0.0, 0.0, 0.0),          # Chóp mũi
-            (0.0, 330.0, -65.0),      # Cằm (+Y hướng xuống theo ảnh OpenCV)
-            (-225.0, -170.0, -135.0), # Khóe mắt trái
-            (225.0, -170.0, -135.0),  # Khóe mắt phải
-            (-150.0, 150.0, -125.0),  # Khóe miệng trái
-            (150.0, 150.0, -125.0),   # Khóe miệng phải
+            (0.0, 0.0, 0.0),
+            (0.0, 330.0, -65.0),
+            (-225.0, -170.0, -135.0),
+            (225.0, -170.0, -135.0),
+            (-150.0, 150.0, -125.0),
+            (150.0, 150.0, -125.0),
         ],
         dtype=np.float64,
     )
@@ -90,7 +99,6 @@ class HeadPoseEstimator:
         return (v1 + v2) / (2.0 * horiz)
 
     def process(self, rgb_frame: np.ndarray, timestamp_ms: Optional[int] = None) -> List[dict]:
-        """Trả về danh sách khuôn mặt kèm tâm (x, y) và góc (yaw, pitch) đã chuẩn hóa."""
         h, w = rgb_frame.shape[:2]
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
         if self.mode == "video":
@@ -134,7 +142,6 @@ class HeadPoseEstimator:
 
             rmat, _ = cv2.Rodrigues(rvec)
             angles, _, _, _, _, _ = cv2.RQDecomp3x3(rmat)
-            # angles = (pitch_x, yaw_y, roll_z) theo độ; chuẩn hóa về [-90°, +90°]
             pitch = _wrap_angle_deg(float(angles[0]))
             yaw = _wrap_angle_deg(float(angles[1]))
 
@@ -148,7 +155,7 @@ class HeadPoseEstimator:
 
 
 def match_poses_one_to_one(tracks: List[dict], pose_faces: List[dict]) -> Dict[int, dict]:
-    """Ghép 1-1 giữa track khuôn mặt và kết quả HeadPose (khắc phục lỗi SR-05)."""
+    """Ghép 1-1 giữa track khuôn mặt và kết quả HeadPose."""
     candidates: List[Tuple[float, int, int]] = []
     for track in tracks:
         tid = track["id"]
@@ -175,27 +182,83 @@ def match_poses_one_to_one(tracks: List[dict], pose_faces: List[dict]) -> Dict[i
 
 
 class AttentionMonitor:
-    """Theo dõi hướng đầu với ba trạng thái quan sát:
-    - 'facing': Đang hướng bảng / camera
-    - 'distracted': Đầu quay ngang / cúi xuống / ngẩng lên
-    - 'unknown': Không thấy mặt rõ (không cộng nhầm vào hướng bảng — sửa SR-04)
-    """
+    """Theo dõi quan sát hướng đầu & mắt theo từng đợt (episode) có hysteresis và cooldown."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        pose_loss_grace_sec: float = POSE_LOSS_GRACE_SECONDS,
+        recovery_hysteresis_sec: float = RECOVERY_HYSTERESIS_SECONDS,
+        cooldown_sec: float = EPISODE_COOLDOWN_SECONDS,
+        activity_mode: str = "lecture",
+    ):
         self.states: Dict[int, dict] = {}
+        self.pose_loss_grace_sec = float(pose_loss_grace_sec)
+        self.recovery_hysteresis_sec = float(recovery_hysteresis_sec)
+        self.cooldown_sec = float(cooldown_sec)
+        self.activity_mode = "lecture"
+        self.set_activity_mode(activity_mode)
+        self._pending_emits: List[dict] = []
+
+    def set_activity_mode(self, mode: str) -> None:
+        cleaned = (mode or "lecture").strip().lower()
+        if cleaned not in {"lecture", "seatwork", "discussion"}:
+            cleaned = "lecture"
+        self.activity_mode = cleaned
 
     def reset(self) -> None:
         self.states.clear()
+        self._pending_emits.clear()
 
     @staticmethod
-    def classify_pose(yaw: float, pitch: float) -> Tuple[str, Optional[str]]:
+    def classify_pose(yaw: float, pitch: float, ear: Optional[float] = None) -> Tuple[str, Optional[str]]:
+        """Phân loại quan sát thuần hình học. Cúi đầu được tách riêng khỏi hành vi cảnh báo."""
         if abs(yaw) > HEAD_TURN_THRESHOLD_DEGREES:
             return "distracted", "QUAY NGANG"
         if pitch < HEAD_DOWN_THRESHOLD_DEGREES:
-            return "distracted", "CUI DAU"
+            return "head_down", "CUI DAU"
         if pitch > HEAD_UP_THRESHOLD_DEGREES:
             return "distracted", "NGANG CAO"
         return "facing", None
+
+    def _finalize_episode(self, tid: int, state: dict) -> None:
+        """Chốt tổng thời lượng thực của episode đã vượt ngưỡng khi kết thúc/đổi buổi/mất track."""
+        if (
+            state.get("event_counted")
+            and state.get("episode_id")
+            and state.get("episode_student_id")
+            and float(state.get("active_duration", 0.0)) >= INATTENTIVE_AFTER_SECONDS
+        ):
+            self._pending_emits.append(
+                {
+                    "event_id": state["episode_id"],
+                    "student_id": state["episode_student_id"],
+                    "track_id": int(tid),
+                    "event_type": f"QUAN SAT: {state.get('episode_reason') or 'QUAY NGANG'}",
+                    "duration_sec": round(float(state["active_duration"]), 1),
+                    "is_final": True,
+                }
+            )
+        state["active_duration"] = 0.0
+        state["episode_reason"] = None
+        state["episode_id"] = None
+        state["episode_student_id"] = None
+        state["event_counted"] = False
+        state["unknown_gap"] = 0.0
+        state["recovery_accum"] = 0.0
+
+    def flush_open_episodes(self) -> List[dict]:
+        """Chốt tất cả các episode đang mở (gọi khi đổi buổi, đổi camera hoặc tắt ứng dụng)."""
+        for tid, st in list(self.states.items()):
+            self._finalize_episode(tid, st)
+        flushed = list(self._pending_emits)
+        self._pending_emits.clear()
+        self.states.clear()
+        return flushed
+
+    def pop_emitted_episodes(self) -> List[dict]:
+        emitted = list(self._pending_emits)
+        self._pending_emits.clear()
+        return emitted
 
     def update(
         self,
@@ -203,100 +266,199 @@ class AttentionMonitor:
         pose_faces: List[dict],
         now: float,
     ) -> Tuple[Dict[int, dict], dict]:
-        """Cập nhật trạng thái tập trung cho từng track.
-
-        Trả về:
-        - per_track: {track_id: {status, reason, alert_level, alert_text, yaw, pitch,
-                                 new_inattentive_event, observed_duration_sec,
-                                 delta_inattentive_sec}}
-        - summary: {'facing': int, 'distracted': int, 'unknown': int, 'alerts': int}
-        """
         matched = match_poses_one_to_one(tracks, pose_faces)
         per_track: Dict[int, dict] = {}
-        summary = {"facing": 0, "distracted": 0, "unknown": 0, "alerts": 0}
+        summary = {"facing": 0, "head_down": 0, "distracted": 0, "unknown": 0, "alerts": 0}
         visible_ids = set()
 
         for track in tracks:
             tid = track["id"]
             visible_ids.add(tid)
+            # Chỉ gắn tên sinh viên vào episode khi danh tính đã xác nhận, không xung đột, không nghi giả mạo
+            confirmed_sid = (
+                track.get("student_id")
+                if (
+                    track.get("student_id")
+                    and not track.get("identity_conflicted", False)
+                    and not track.get("suspected_spoof", False)
+                )
+                else None
+            )
+
             state = self.states.setdefault(
                 tid,
                 {
-                    "bad_since": None,
                     "last_update": now,
                     "last_seen": now,
+                    "bound_student_id": confirmed_sid,
+                    "active_duration": 0.0,
+                    "episode_reason": None,
+                    "episode_id": None,
+                    "episode_student_id": None,
                     "event_counted": False,
+                    "unknown_gap": 0.0,
+                    "recovery_accum": 0.0,
+                    "eyes_closed_duration": 0.0,
+                    "cooldown_until": float("-inf"),
                 },
             )
-            dt = max(0.0, min(1.0, now - state["last_update"]))
+            raw_dt = max(0.0, now - state["last_update"])
+            # Nếu là lần chuyển tiếp đầu tiên hoặc dt bình thường giữ nguyên; giới hạn trường hợp treo máy quá lâu
+            dt = min(raw_dt, 10.0)
             state["last_update"] = now
             state["last_seen"] = now
 
+            # Nếu danh tính của track bị thay đổi hoặc rơi vào xung đột -> hủy episode cũ, không gán nhầm tên
+            if state["bound_student_id"] is not None and confirmed_sid != state["bound_student_id"]:
+                state["active_duration"] = 0.0
+                state["episode_reason"] = None
+                state["episode_id"] = None
+                state["episode_student_id"] = None
+                state["event_counted"] = False
+                state["unknown_gap"] = 0.0
+                state["recovery_accum"] = 0.0
+                state["eyes_closed_duration"] = 0.0
+            state["bound_student_id"] = confirmed_sid
+
             face = matched.get(tid)
             if face is None:
-                state["bad_since"] = None
-                state["event_counted"] = False
                 summary["unknown"] += 1
+                # KHÔNG cộng thời gian unknown vào active_duration; giữ grace ngắn để không mất timer vì hụt 1-2 frame
+                if state["active_duration"] > 0.0:
+                    state["unknown_gap"] += dt
+                    if state["unknown_gap"] > self.pose_loss_grace_sec:
+                        if state["event_counted"]:
+                            state["cooldown_until"] = now + self.cooldown_sec
+                        self._finalize_episode(tid, state)
+                state["eyes_closed_duration"] = 0.0
                 per_track[tid] = {
                     "status": "unknown",
                     "reason": None,
                     "alert_level": None,
-                    "alert_text": "CHUA RO",
+                    "alert_text": "KHONG DU DU LIEU",
                     "yaw": None,
                     "pitch": None,
                     "new_inattentive_event": False,
-                    "observed_duration_sec": 0.0,
+                    "observed_duration_sec": round(state["active_duration"], 2),
                     "delta_inattentive_sec": 0.0,
+                    "episode_id": state["episode_id"],
                 }
                 continue
 
-            status, reason = self.classify_pose(face["yaw"], face["pitch"])
+            # Có pose mới hợp lệ -> xóa khoảng trễ unknown ngắn
+            state["unknown_gap"] = 0.0
+            ear = face.get("ear")
+            if ear is not None and float(ear) <= CLOSED_EYE_EAR_THRESHOLD:
+                state["eyes_closed_duration"] += dt
+            else:
+                state["eyes_closed_duration"] = 0.0
+
+            status, reason = self.classify_pose(face["yaw"], face["pitch"], ear)
+            # Nhắm mắt kéo dài (> 1.2s, vượt xa một lần chớp mắt tự nhiên ~0.2-0.4s)
+            if state["eyes_closed_duration"] >= NORMAL_BLINK_IGNORE_SECONDS:
+                status = "distracted"
+                reason = "NHAM MAT KEO DAI"
+            elif self.activity_mode == "discussion" and status == "distracted" and reason in {"QUAY NGANG", "NGANG CAO"}:
+                # Trong chế độ thảo luận nhóm, quay ngang trao đổi không bị tính là làm việc riêng
+                status = "facing"
+                reason = "THAO LUAN"
+
             alert_level = None
-            alert_text = "HUONG CAMERA"
             new_event = False
             delta_inattentive = 0.0
-            observed_duration = 0.0
 
             if status == "distracted":
                 summary["distracted"] += 1
-                if state["bad_since"] is None:
-                    state["bad_since"] = now
-                    state["event_counted"] = False
-                duration = now - state["bad_since"]
-                observed_duration = duration
+                state["recovery_accum"] = 0.0
+                # Nếu bắt đầu đợt mới thì khởi tạo active_duration (kể cả khi dt=0 ở frame đầu, chờ frame kế tiếp cộng dt)
+                if state["episode_reason"] is None:
+                    state["episode_reason"] = reason
+                    state["active_duration"] = dt
+                else:
+                    state["active_duration"] += dt
+                    if reason == "NHAM MAT KEO DAI":
+                        state["episode_reason"] = reason
+
+                duration = state["active_duration"]
+                eff_reason = state["episode_reason"] or reason or "QUAY NGANG"
+
                 if duration >= INATTENTIVE_AFTER_SECONDS:
                     alert_level = "prolonged_direction"
-                    alert_text = f"HUONG DAU LECH LAU: {reason}"
+                    alert_text = f"QUAN SAT KEO DAI: {eff_reason}"
                     summary["alerts"] += 1
                     delta_inattentive = dt
-                    if not state["event_counted"]:
+                    if not state["event_counted"] and now >= state["cooldown_until"]:
                         new_event = True
                         state["event_counted"] = True
+                        state["episode_id"] = uuid.uuid4().hex
+                        state["episode_student_id"] = confirmed_sid
+                        if confirmed_sid is not None:
+                            self._pending_emits.append(
+                                {
+                                    "event_id": state["episode_id"],
+                                    "student_id": confirmed_sid,
+                                    "track_id": int(tid),
+                                    "event_type": f"QUAN SAT: {eff_reason}",
+                                    "duration_sec": round(duration, 1),
+                                    "is_final": False,
+                                }
+                            )
                 elif duration >= WARNING_AFTER_SECONDS:
                     alert_level = "warning"
-                    alert_text = f"HUONG DAU LECH: {reason}"
+                    alert_text = eff_reason
                     summary["alerts"] += 1
                 else:
-                    alert_text = reason
+                    alert_text = eff_reason
+
+                per_track[tid] = {
+                    "status": "distracted",
+                    "reason": eff_reason,
+                    "alert_level": alert_level,
+                    "alert_text": alert_text,
+                    "yaw": face["yaw"],
+                    "pitch": face["pitch"],
+                    "new_inattentive_event": new_event,
+                    "observed_duration_sec": duration,
+                    "delta_inattentive_sec": delta_inattentive,
+                    "episode_id": state["episode_id"],
+                }
             else:
-                summary["facing"] += 1
-                state["bad_since"] = None
-                state["event_counted"] = False
+                # Cúi đầu ghi chép, thảo luận hoặc hướng bảng/camera -> KHÔNG phải hành vi cảnh báo
+                if status == "head_down":
+                    summary["head_down"] += 1
+                    summary["facing"] += 1
+                    alert_text = "CUI DAU"
+                elif reason == "THAO LUAN":
+                    summary["facing"] += 1
+                    alert_text = "THAO LUAN"
+                else:
+                    summary["facing"] += 1
+                    alert_text = "HUONG CAMERA"
 
-            per_track[tid] = {
-                "status": status,
-                "reason": reason,
-                "alert_level": alert_level,
-                "alert_text": alert_text,
-                "yaw": face["yaw"],
-                "pitch": face["pitch"],
-                "new_inattentive_event": new_event,
-                "observed_duration_sec": observed_duration,
-                "delta_inattentive_sec": delta_inattentive,
-            }
+                if state["active_duration"] > 0.0:
+                    state["recovery_accum"] += dt
+                    if state["recovery_accum"] >= self.recovery_hysteresis_sec:
+                        if state["event_counted"]:
+                            state["cooldown_until"] = now + self.cooldown_sec
+                        self._finalize_episode(tid, state)
 
+                per_track[tid] = {
+                    "status": "facing" if status == "facing" else "head_down",
+                    "reason": reason,
+                    "alert_level": None,
+                    "alert_text": alert_text,
+                    "yaw": face["yaw"],
+                    "pitch": face["pitch"],
+                    "new_inattentive_event": False,
+                    "observed_duration_sec": 0.0,
+                    "delta_inattentive_sec": 0.0,
+                    "episode_id": None,
+                }
+
+        # Track hết hạn -> chốt episode đang mở trước khi xóa state
         for tid, st in list(self.states.items()):
             if tid not in visible_ids and now - st["last_seen"] > TRACK_MAX_MISSING_SECONDS:
+                self._finalize_episode(tid, st)
                 del self.states[tid]
 
         return per_track, summary
